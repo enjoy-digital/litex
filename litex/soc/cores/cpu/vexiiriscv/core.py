@@ -273,7 +273,7 @@ class VexiiRiscv(CPU):
             if "s" in isa_map:
                 isa_map.add("ssaia")
 
-        vexii_args += " --with-isa=" + ",".join(isa_map)
+        vexii_args += " --with-isa=" + ",".join(sorted(isa_map))
         VexiiRiscv.isa_map = isa_map
         return vexii_args
 
