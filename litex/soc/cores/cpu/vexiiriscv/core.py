@@ -278,11 +278,16 @@ class VexiiRiscv(CPU):
         return vexii_args
 
     @staticmethod
+    def _source_dir():
+        vdir = get_data_mod("cpu", "vexiiriscv").data_location
+        ndir = os.path.join(vdir, "ext", "VexiiRiscv")
+        return vdir, ndir
+
+    @staticmethod
     def args_read(args):
         print(args)
 
-        vdir = get_data_mod("cpu", "vexiiriscv").data_location
-        ndir = os.path.join(vdir, "ext", "VexiiRiscv")
+        vdir, ndir = VexiiRiscv._source_dir()
 
         NaxRiscv.git_setup("VexiiRiscv", ndir, "https://github.com/SpinalHDL/VexiiRiscv.git", "dev", "235753e24f2d960e49a0852205bae1400bf22c19", args.update_repo)
 
@@ -508,8 +513,7 @@ class VexiiRiscv(CPU):
     # Netlist Generation.
     @staticmethod
     def generate_netlist():
-        vdir = get_data_mod("cpu", "vexiiriscv").data_location
-        ndir = os.path.join(vdir, "ext", "VexiiRiscv")
+        vdir, ndir = VexiiRiscv._source_dir()
         sdir = os.path.join(vdir, "ext", "SpinalHDL")
 
         gen_args = []
