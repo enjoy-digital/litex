@@ -91,7 +91,7 @@ class VexiiRiscv(CPU):
         if "m" in VexiiRiscv.isa_map and "zmmul" in extensions:
             extensions.remove("zmmul")
         if extensions:
-            arch += "_" + "_".join(extensions)
+            arch += "_" + "_".join(sorted(extensions))
 
         return arch
 
