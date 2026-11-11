@@ -59,6 +59,7 @@ struct session_s {
   unsigned int bit_counter;
   unsigned int devaddr;
   unsigned int addr;
+  clk_edge_state_t edge;
 };
 
 // Module interface
@@ -164,14 +165,13 @@ out:
 
 static int spdeeprom_tick(void *sess, uint64_t time_ps)
 {
-  static clk_edge_state_t edge;
   struct session_s *s = (struct session_s*) sess;
 
   if (s->sda_in == 0 || s->sda_out == 0 || s->scl == 0) {
       return RC_OK;
   }
 
-  if(!clk_pos_edge(&edge, *s->sys_clk)) {
+  if(!clk_pos_edge(&s->edge, *s->sys_clk)) {
     return RC_OK;
   }
 
