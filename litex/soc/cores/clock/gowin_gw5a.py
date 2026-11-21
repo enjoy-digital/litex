@@ -100,6 +100,7 @@ class GW5APLL(LiteXModule):
                 divide_by   = config["idiv"]*config[f"odiv{n}"],
                 multiply_by = config["fdiv"]*config["mdiv"],
                 pin         = f"{self.name}/CLKOUT{n}",
+                phase       = config[f"phase{n}"],
             )
 
     def compute_config(self):
@@ -137,6 +138,7 @@ class GW5APLL(LiteXModule):
                                     config["diff%d" % n] = diff
                                     config["pe%d" % n] = int(clkout.phase * odiv / 360)
                                     config["pe%d_fine" % n] = round(clkout.phase * odiv * 8 / 360) % 8
+                                    config["phase%d" % n] = (config["pe%d" % n] + config["pe%d_fine" % n]/8) * 360 / odiv
                             if okay:
                                 config["idiv"] = idiv
                                 config["vco"] = vco_freq
