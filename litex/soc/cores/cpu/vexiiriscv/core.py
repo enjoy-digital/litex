@@ -285,8 +285,6 @@ class VexiiRiscv(CPU):
 
     @staticmethod
     def args_read(args):
-        print(args)
-
         vdir, ndir = VexiiRiscv._source_dir()
 
         NaxRiscv.git_setup("VexiiRiscv", ndir, "https://github.com/SpinalHDL/VexiiRiscv.git", "dev", "235753e24f2d960e49a0852205bae1400bf22c19", args.update_repo)
