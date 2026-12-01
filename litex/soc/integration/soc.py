@@ -2786,15 +2786,22 @@ class LiteXSoC(SoC):
             # the BUFG_GTs need (their CE/CLR then cannot be routed).
             self.platform.add_period_constraint(phy.txoutclk, 1e9/phy.txoutclk_freq, keep=False)
             self.platform.add_period_constraint(phy.rxoutclk, 1e9/phy.rxoutclk_freq, keep=False)
-            tx_clks = [crg.cd_eth_tx.clk] + ([crg.cd_eth_tx_half.clk] if hasattr(crg, "cd_eth_tx_half") else [])
-            rx_clks = [crg.cd_eth_rx.clk] + ([crg.cd_eth_rx_half.clk] if hasattr(crg, "cd_eth_rx_half") else [])
+            tx_clks = [phy.txoutclk, crg.cd_eth_tx.clk] + ([crg.cd_eth_tx_half.clk] if hasattr(crg, "cd_eth_tx_half") else [])
+            rx_clks = [phy.rxoutclk, crg.cd_eth_rx.clk] + ([crg.cd_eth_rx_half.clk] if hasattr(crg, "cd_eth_rx_half") else [])
             # sys, the TX clocks and the RX clocks are asynchronous to each other; the clocks of
-            # one direction (full and half rate) stay related.
+            # one direction (transceiver output, full and half rate) stay related. The transceiver
+            # outputs are included for the logic they clock directly (the reset synchronizers of the
+            # 7-Series PHYs' PLLs/MMCMs), still without keep.
+            def add_false_path(clk0, clk1):
+                if any(clk is phy.txoutclk or clk is phy.rxoutclk for clk in (clk0, clk1)):
+                    self.platform.toolchain.add_false_path_constraint(self.platform, clk0, clk1, keep=False)
+                else:
+                    self.platform.add_false_path_constraint(clk0, clk1)
             for clk in tx_clks + rx_clks:
-                self.platform.add_false_path_constraint(self.crg.cd_sys.clk, clk)
+                add_false_path(self.crg.cd_sys.clk, clk)
             for tx_clk in tx_clks:
                 for rx_clk in rx_clks:
-                    self.platform.add_false_path_constraint(tx_clk, rx_clk)
+                    add_false_path(tx_clk, rx_clk)
             return
 
         eth_rx_clk = getattr(phy, "crg", phy).cd_eth_rx.clk
