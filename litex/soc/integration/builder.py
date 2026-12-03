@@ -641,10 +641,10 @@ class Builder:
 
         # Check if BIOS is used and add software package if so.
         with_bios = self.soc.cpu_type is not None
-        if with_bios and not self._has_software_package("bios"):
-            self.add_software_package("bios")
         if with_bios:
             self.soc.cpu.add_software_packages(self)
+        if with_bios and not self._has_software_package("bios"):
+            self.add_software_package("bios")
 
         # Create Gateware directory.
         _create_dir(self.gateware_dir)
