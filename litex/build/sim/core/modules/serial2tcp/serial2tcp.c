@@ -23,6 +23,7 @@ struct session_s {
   int data_start;
   int datalen;
   int fd;
+  clk_edge_state_t edge;
 };
 
 struct event_base *base;
@@ -240,7 +241,6 @@ out:
 }
 static int serial2tcp_tick(void *sess, uint64_t time_ps)
 {
-  static clk_edge_state_t edge;
   char c;
   int ret = RC_OK;
 
@@ -249,7 +249,7 @@ static int serial2tcp_tick(void *sess, uint64_t time_ps)
     return RC_ERROR;
   }
 
-  if(!clk_pos_edge(&edge, *s->sys_clk)) {
+  if(!clk_pos_edge(&s->edge, *s->sys_clk)) {
     return RC_OK;
   }
 
