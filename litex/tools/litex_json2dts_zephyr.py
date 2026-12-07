@@ -501,6 +501,32 @@ def _generate_system_clock(csr):
         csr['constants']['config_clock_frequency'])) + '};\n'
 
 
+def _generate_riscv_intc(csr):
+    # The PLIC and the machine timer are not CSR peripherals, so neither
+    # reaches the handler table; they are memory regions the CPU declares.
+    # Zephyr reads both from the devicetree and nowhere else, which is why a
+    # board that states no addresses cannot be left to supply them.
+    memories = csr.get('memories', {})
+    dts = ''
+
+    plic = memories.get('plic')
+    if plic is not None:
+        dts += '&intc0 {\n'
+        dts += indent('reg = <0x{:x} 0x{:x}>;\n'.format(plic['base'], plic['size']))
+        dts += '};\n'
+
+    # mtime and mtimecmp sit at fixed offsets into the clint window.
+    clint = memories.get('clint')
+    if clint is not None:
+        dts += '&mtimer {\n'
+        dts += indent('reg = <0x{:x} 0x8>,\n'.format(clint['base'] + 0xbff8))
+        dts += indent('      <0x{:x} 0x8>;\n'.format(clint['base'] + 0x4000))
+        dts += indent('reg-names = "mtime", "mtimecmp";\n')
+        dts += '};\n'
+
+    return dts
+
+
 def _generate_chosen(labels):
     dts = ''
 
@@ -628,6 +654,7 @@ def generate_soc_nodes_dts_config(csr, overlay_handlers):
 
     dts += '};\n'
     dts += _generate_system_clock(csr)
+    dts += _generate_riscv_intc(csr)
     dts += _generate_code_partition(csr)
     return dts, _generate_config(csr)
 
@@ -664,6 +691,7 @@ def generate_dts_config(csr, overlay_handlers, generate_soc_nodes=False):
             print('No overlay handler for:', name, 'at', hex(value))
 
     dts += _generate_system_clock(csr)
+    dts += _generate_riscv_intc(csr)
     cnf += _generate_config(csr)
     dts += _generate_code_partition(csr)
     return dts, cnf

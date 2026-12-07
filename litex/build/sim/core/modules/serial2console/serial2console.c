@@ -22,6 +22,7 @@ struct session_s {
   char databuf[2048];
   int data_start;
   int datalen;
+  clk_edge_state_t edge;
 };
 
 struct event_base *base;
@@ -149,13 +150,12 @@ out:
 }
 
 static int serial2console_tick(void *sess, uint64_t time_ps) {
-  static clk_edge_state_t edge;
   struct session_s *s = (struct session_s*)sess;
 
   if(!s || !s->sys_clk)
     return RC_ERROR;
 
-  if(!clk_pos_edge(&edge, *s->sys_clk)) {
+  if(!clk_pos_edge(&s->edge, *s->sys_clk)) {
     return RC_OK;
   }
 

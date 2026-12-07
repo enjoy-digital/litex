@@ -91,7 +91,7 @@ class VexiiRiscv(CPU):
         if "m" in VexiiRiscv.isa_map and "zmmul" in extensions:
             extensions.remove("zmmul")
         if extensions:
-            arch += "_" + "_".join(extensions)
+            arch += "_" + "_".join(sorted(extensions))
 
         return arch
 
@@ -273,16 +273,19 @@ class VexiiRiscv(CPU):
             if "s" in isa_map:
                 isa_map.add("ssaia")
 
-        vexii_args += " --with-isa=" + ",".join(isa_map)
+        vexii_args += " --with-isa=" + ",".join(sorted(isa_map))
         VexiiRiscv.isa_map = isa_map
         return vexii_args
 
     @staticmethod
-    def args_read(args):
-        print(args)
-
+    def _source_dir():
         vdir = get_data_mod("cpu", "vexiiriscv").data_location
         ndir = os.path.join(vdir, "ext", "VexiiRiscv")
+        return vdir, ndir
+
+    @staticmethod
+    def args_read(args):
+        vdir, ndir = VexiiRiscv._source_dir()
 
         NaxRiscv.git_setup("VexiiRiscv", ndir, "https://github.com/SpinalHDL/VexiiRiscv.git", "dev", "235753e24f2d960e49a0852205bae1400bf22c19", args.update_repo)
 
@@ -508,8 +511,7 @@ class VexiiRiscv(CPU):
     # Netlist Generation.
     @staticmethod
     def generate_netlist():
-        vdir = get_data_mod("cpu", "vexiiriscv").data_location
-        ndir = os.path.join(vdir, "ext", "VexiiRiscv")
+        vdir, ndir = VexiiRiscv._source_dir()
         sdir = os.path.join(vdir, "ext", "SpinalHDL")
 
         gen_args = []
