@@ -195,7 +195,9 @@ class Evaluator:
                 # Inversion of an unsigned value: width of its operand (not an infinite number of
                 # ones, ex: ~ of a 1-bit Signal at 1 is 0).
                 nbits, signed = value_bits_sign(node.operands[0])
-                return ~operands[0] if signed else (~operands[0]) & (2**nbits - 1)
+                # Comparisons give a bool: invert its int value (~ on a bool is deprecated).
+                value = int(operands[0])
+                return ~value if signed else (~value) & (2**nbits - 1)
             else:
                 return str2op[node.op](*operands)
         elif isinstance(node, _Slice):
@@ -358,9 +360,10 @@ class Compiler:
                 return f"({operands[1]} if {operands[0]} else {operands[2]})"
             elif node.op == "~":
                 nbits, signed = value_bits_sign(node.operands[0])
+                # Comparisons give a bool: invert its int value (~ on a bool is deprecated).
                 if signed:
-                    return f"(~{operands[0]})"
-                return f"((~{operands[0]}) & {2**nbits - 1})"
+                    return f"(~int({operands[0]}))"
+                return f"((~int({operands[0]})) & {2**nbits - 1})"
             elif node.op == "-" and len(operands) == 1:
                 return f"(-{operands[0]})"
             elif node.op in self._shift_ops:
