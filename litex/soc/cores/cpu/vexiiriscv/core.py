@@ -191,6 +191,7 @@ class VexiiRiscv(CPU):
         # Vexii: debug
         add_soc_arg("--with-jtag-tap",         action="store_true", help="Add a embedded JTAG tap for debugging.")
         add_soc_arg("--with-jtag-instruction", action="store_true", help="Add a JTAG instruction port which implement tunneling for debugging (TAP not included).")
+        add_soc_arg("--with-swd-debug", dest="with_swd", socgen_name="with-swd", action="store_true", help="Use the SWD (SWCLK/SWDIO) debug transport instead of JTAG (RISC-V debug spec custom DTM).")
         # Vexii: cache
         add_soc_arg("--l2-bytes",      default=0, type=int, help="VexiiRiscv L2 bytes, 0 disables the feature.")
         add_soc_arg("--l2-ways",       default=4, type=int, help="VexiiRiscv L2 ways.")
@@ -284,7 +285,7 @@ class VexiiRiscv(CPU):
         vdir = get_data_mod("cpu", "vexiiriscv").data_location
         ndir = os.path.join(vdir, "ext", "VexiiRiscv")
 
-        NaxRiscv.git_setup("VexiiRiscv", ndir, "https://github.com/SpinalHDL/VexiiRiscv.git", "dev", "235753e24f2d960e49a0852205bae1400bf22c19", args.update_repo)
+        NaxRiscv.git_setup("VexiiRiscv", ndir, "https://github.com/SpinalHDL/VexiiRiscv.git", "dev", "0dc189e1335d7ad0739c3298de09fcb3d2b956d4", args.update_repo)
 
         if not args.cpu_variant:
             args.cpu_variant = "standard"
@@ -296,6 +297,8 @@ class VexiiRiscv(CPU):
         VexiiRiscv.internal_mem_map.update({devinfo[0]: int(devinfo[1], 0) for devinfo in args.mem_map})
 
         VexiiRiscv.soc_args = SimpleNamespace(**{k:getattr(args,k) for k in VexiiRiscv.soc_keys})
+        if VexiiRiscv.soc_args.with_swd and (VexiiRiscv.soc_args.with_jtag_tap or VexiiRiscv.soc_args.with_jtag_instruction):
+            raise ValueError("--with-swd-debug and --with-jtag-tap/--with-jtag-instruction are mutually exclusive (one debug transport at a time).")
         VexiiRiscv.no_netlist_cache = args.no_netlist_cache
         VexiiRiscv.update_repo      = args.update_repo
         VexiiRiscv.vexii_args       = VexiiRiscv._build_vexii_args(args, VexiiRiscv.isa_map)
@@ -598,7 +601,14 @@ class VexiiRiscv(CPU):
             self._add_instance_port("i_debug_instruction_instruction_tdi",     "jtag_tdi")
             self._add_instance_port("o_debug_instruction_instruction_tdo",     "jtag_tdo")
 
-        if VexiiRiscv.soc_args.with_jtag_instruction or VexiiRiscv.soc_args.with_jtag_tap:
+        if VexiiRiscv.soc_args.with_swd:
+            # Three-wire SWDIO: the IOBUF/tristate belongs to the platform, not the black box.
+            self._add_instance_port("i_debug_swd_swd_swclk",             "swd_clk")
+            self._add_instance_port("i_debug_swd_swd_swdio_read",        "swdio_i")
+            self._add_instance_port("o_debug_swd_swd_swdio_write",       "swdio_o")
+            self._add_instance_port("o_debug_swd_swd_swdio_writeEnable", "swdio_oe")
+
+        if VexiiRiscv.soc_args.with_jtag_instruction or VexiiRiscv.soc_args.with_jtag_tap or VexiiRiscv.soc_args.with_swd:
             # Create PoR Clk Domain for debug_reset.
             self.cd_debug_por = ClockDomain()
             self.comb += self.cd_debug_por.clk.eq(ClockSignal("sys"))
@@ -702,6 +712,16 @@ class VexiiRiscv(CPU):
             self.jtag_clk.eq(pads.tck),
             self.jtag_tdi.eq(pads.tdi),
             pads.tdo.eq(self.jtag_tdo),
+        ]
+
+    def add_swd(self, pads):
+        # pads carry the three-wire form (swclk, swdio_i, swdio_o, swdio_oe); a real board
+        # collapses swdio_* into one bidirectional pin via an IOBUF at platform level.
+        self.comb += [
+            self.swd_clk.eq(pads.swclk),
+            self.swdio_i.eq(pads.swdio_i),
+            pads.swdio_o.eq(self.swdio_o),
+            pads.swdio_oe.eq(self.swdio_oe),
         ]
 
     def do_finalize(self):
