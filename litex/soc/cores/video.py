@@ -1184,11 +1184,14 @@ class VideoGenericPHY(LiteXModule):
         # Drive Controls.
         if hasattr(pads, "de"):
             self.specials += SDROutput(i=sink.de, o=pads.de, clk=ClockSignal(clock_domain))
-        if hasattr(pads, "hsync_n") and hasattr(pads, "vsync_n"):
+        # Syncs are optional (ex: LCD panels used in DE mode, where sync pulses can disturb them).
+        if hasattr(pads, "hsync_n"):
             self.specials += SDROutput(i=~sink.hsync, o=pads.hsync_n, clk=ClockSignal(clock_domain))
-            self.specials += SDROutput(i=~sink.vsync, o=pads.vsync_n, clk=ClockSignal(clock_domain))
-        else:
+        elif hasattr(pads, "hsync"):
             self.specials += SDROutput(i=sink.hsync,  o=pads.hsync,   clk=ClockSignal(clock_domain))
+        if hasattr(pads, "vsync_n"):
+            self.specials += SDROutput(i=~sink.vsync, o=pads.vsync_n, clk=ClockSignal(clock_domain))
+        elif hasattr(pads, "vsync"):
             self.specials += SDROutput(i=sink.vsync,  o=pads.vsync,   clk=ClockSignal(clock_domain))
 
         # Drive Datas.

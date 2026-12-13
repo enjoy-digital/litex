@@ -508,16 +508,16 @@ class _PHYPads:
     VideoGenericPHY probes `hasattr(pads, ...)` to decide which outputs to
     drive, so tests pick the subset they want by omitting attributes.
     """
-    def __init__(self, cbits=8, pos_sync=True, with_de=True, with_clk=False):
+    def __init__(self, cbits=8, pos_sync=True, with_de=True, with_clk=False, with_sync=True):
         self.r = Signal(cbits)
         self.g = Signal(cbits)
         self.b = Signal(cbits)
         if with_de:
             self.de = Signal()
-        if pos_sync:
+        if with_sync and pos_sync:
             self.hsync = Signal()
             self.vsync = Signal()
-        else:
+        elif with_sync:
             self.hsync_n = Signal()
             self.vsync_n = Signal()
         if with_clk:
@@ -601,6 +601,23 @@ class TestVideoGenericPHY(unittest.TestCase):
             yield
             self.assertEqual((yield dut.pads.hsync_n), 0)
             self.assertEqual((yield dut.pads.vsync_n), 1)
+
+        _run(dut, gen(dut), clocks=_SDR_CLOCKS)
+
+    def test_de_only_pads_without_sync(self):
+        """Pads without hsync/vsync (ex: LCD panels used in DE mode) are supported: data and de are
+        driven, no sync output is created."""
+        dut = _PHYHarness(with_de=True, with_sync=False)
+        self.assertFalse(hasattr(dut.pads, "hsync") or hasattr(dut.pads, "vsync"))
+
+        def gen(dut):
+            yield from self._drive(dut, r=0x12, g=0x34, b=0x56, de=1, hsync=1, vsync=1)
+            yield
+            yield
+            self.assertEqual((yield dut.pads.r),  0x12)
+            self.assertEqual((yield dut.pads.g),  0x34)
+            self.assertEqual((yield dut.pads.b),  0x56)
+            self.assertEqual((yield dut.pads.de), 1)
 
         _run(dut, gen(dut), clocks=_SDR_CLOCKS)
 
