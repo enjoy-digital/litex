@@ -1079,7 +1079,9 @@ class VideoFrameBuffer(LiteXModule):
             self.conv = stream.Converter(port.data_width, depth)
             self.comb += self.dma.source.connect(self.conv.sink)
             # ... and then Clock Domain Crossing.
-            self.cdc = stream.ClockDomainCrossing([("data", depth)], cd_from="sys", cd_to=clock_domain)
+            # One pixel per cycle crosses here: the default 4-entry FIFO can't hide the pointers
+            # synchronization latency and underflows (ex: 35MHz video with a 50MHz sys).
+            self.cdc = stream.ClockDomainCrossing([("data", depth)], cd_from="sys", cd_to=clock_domain, depth=16)
             self.comb += self.conv.source.connect(self.cdc.sink)
             if (port.data_width < depth) and (depth == 32): # FIXME.
                 self.comb += [

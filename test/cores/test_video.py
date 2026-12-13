@@ -325,6 +325,81 @@ class TestVideoFrameBufferData(unittest.TestCase):
                     )
 
 
+    def _count_underflows(self, clock_faster_than_sys, hres=64, lines=6):
+        """Framebuffer in a video clock domain slower than sys (14ns vs 10ns, like 35MHz vs 50MHz),
+        fed by a LiteDRAM port that is never the bottleneck: count the visible pixels requested
+        while no data was available."""
+        from litedram.common import LiteDRAMNativePort
+        port = LiteDRAMNativePort(mode="read", address_width=24, data_width=128)
+
+        timings = dict(TestVideoFrameBufferData._timings(hres))
+        timings.update(v_active=lines, h_blanking=8)
+
+        class DUT(Module):
+            def __init__(self):
+                self.submodules.vtg = ClockDomainsRenamer("video")(
+                    VideoTimingGenerator(default_video_timings=timings))
+                self.submodules.framebuffer = VideoFrameBuffer(port,
+                    hres                  = hres,
+                    vres                  = lines,
+                    fifo_depth            = 1024,
+                    clock_domain          = "video",
+                    clock_faster_than_sys = clock_faster_than_sys,
+                )
+                self.comb += self.vtg.source.connect(self.framebuffer.vtg_sink)
+
+        dut = DUT()
+        fb  = dut.framebuffer
+        results = {}
+
+        @passive
+        def memory():
+            # Pipelined memory: accepts a command per cycle, returns data in order.
+            pending = []
+            while True:
+                yield port.cmd.ready.eq(1)
+                yield port.rdata.valid.eq(len(pending) > 0)
+                yield port.rdata.data.eq(pending[0] if pending else 0)
+                yield
+                if (yield port.rdata.valid) and (yield port.rdata.ready):
+                    pending.pop(0)
+                if (yield port.cmd.valid):
+                    pending.append(0x00332211)
+
+        def enable():
+            yield fb.dma._enable.storage.eq(1)
+            for _ in range(10):
+                yield
+
+        def check():
+            yield fb.source.ready.eq(1)
+            underflows, visible, frames = 0, 0, 0
+            for _ in range(20000):
+                if (yield fb.vtg_sink.valid) and (yield fb.vtg_sink.last) and (yield fb.vtg_sink.ready):
+                    frames += 1
+                    if frames == 3:
+                        break
+                if frames >= 1: # Skip the initial (discarded) frame.
+                    underflows += (yield fb.underflow)
+                    visible    += (yield fb.vtg_sink.valid) & (yield fb.vtg_sink.de)
+                yield
+            results.update(underflows=underflows, visible=visible, frames=frames)
+
+        run_simulation(dut, {"sys": [memory(), enable()], "video": check()},
+            clocks={"sys": 10, "video": 14})
+        return results
+
+    def test_no_underflow_when_video_clock_slower_than_sys(self):
+        """Pixels converted in sys (video clock slower than sys) must still reach the video
+        domain at one pixel per video cycle: no underflow during active video."""
+        for clock_faster_than_sys in [False, True]:
+            with self.subTest(clock_faster_than_sys=clock_faster_than_sys):
+                r = self._count_underflows(clock_faster_than_sys)
+                self.assertEqual(r["frames"], 3)
+                self.assertGreater(r["visible"], 0)
+                self.assertEqual(r["underflows"], 0)
+
+
 # VideoTimingGenerator -----------------------------------------------------------------------------
 
 class TestVideoTimingGenerator(unittest.TestCase):
