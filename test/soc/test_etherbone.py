@@ -39,12 +39,12 @@ class _PHY(LiteXModule):
 
 
 class _SoC(SoCMini):
-    def __init__(self, data_width):
+    def __init__(self, data_width, **kwargs):
         platform = SimPlatform("sim", [("sys_clk", 0, Pins(1)), ("sys_rst", 0, Pins(1))])
         self.crg = CRG(platform.request("sys_clk"))
         SoCMini.__init__(self, platform, 100e6)
         self.ethphy = _PHY()
-        self.add_etherbone(phy=self.ethphy, data_width=data_width, with_timing_constraints=False)
+        self.add_etherbone(phy=self.ethphy, data_width=data_width, with_timing_constraints=False, **kwargs)
         # A UDP user port in the SoC's sys clock domain.
         self.udp_port = self.ethcore_etherbone.udp.crossbar.get_port(0x1234 + 1, dw=32, cd="etherbone")
 
@@ -63,6 +63,28 @@ class TestEtherbone(unittest.TestCase):
 
     def test_32bit_core_uses_phy_clock_domain_names(self):
         self.check(32, "sys")
+
+    def _core_kwargs(self, **kwargs):
+        # Record the arguments add_etherbone passes to LiteEthUDPIPCore.
+        import liteeth.core
+        core_cls = liteeth.core.LiteEthUDPIPCore
+        recorded = {}
+        class SpyCore(core_cls):
+            def __init__(self, *args, **core_kwargs):
+                recorded.update(core_kwargs)
+                core_cls.__init__(self, *args, **core_kwargs)
+        liteeth.core.LiteEthUDPIPCore = SpyCore
+        try:
+            _SoC(32, **kwargs)
+        finally:
+            liteeth.core.LiteEthUDPIPCore = core_cls
+        return recorded
+
+    def test_rx_cdc_depth_default(self):
+        self.assertNotIn("rx_cdc_depth", self._core_kwargs())
+
+    def test_rx_cdc_depth_forwarded(self):
+        self.assertEqual(self._core_kwargs(rx_cdc_depth=4096)["rx_cdc_depth"], 4096)
 
 if __name__ == "__main__":
     unittest.main()
