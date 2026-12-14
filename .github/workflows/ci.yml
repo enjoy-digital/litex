@@ -54,8 +54,13 @@ jobs:
 
       # NaxRiscv and VexiiRiscv generate their netlists with sbt. Avoid
       # repo1.maven.org connection resets when resolving their dependencies.
+      # Java 17 of the runner in place of its default 11: the pinned VexiiRiscv
+      # uses java.net.UnixDomainSocketAddress (Java 16).
       - name: Configure sbt
         run: |
+          test -x "${JAVA_HOME_17_X64}/bin/java"
+          echo "JAVA_HOME=${JAVA_HOME_17_X64}" >> "$GITHUB_ENV"
+          echo "${JAVA_HOME_17_X64}/bin" >> "$GITHUB_PATH"
           sbt_repositories="${RUNNER_TEMP}/sbt-repositories"
           cat > "${sbt_repositories}" <<'EOF'
           [repositories]
