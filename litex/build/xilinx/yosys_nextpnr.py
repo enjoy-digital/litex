@@ -399,7 +399,7 @@ class XilinxYosysNextpnrToolchain(YosysNextPNRToolchain):
 
         return YosysNextPNRToolchain.build(self, platform, fragment, **kwargs)
 
-    def add_false_path_constraint(self, platform, from_, to):
+    def add_false_path_constraint(self, platform, from_, to, keep=True):
         # FIXME: false path constraints are currently not supported by the toolchain
         print("WARNING: false path constraints are not supported by the yosys+nextpnr toolchain and are ignored.")
         return

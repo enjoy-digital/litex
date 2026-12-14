@@ -151,7 +151,7 @@ class F4PGAToolchain(GenericToolchain):
         finally:
             self._flow.f4cache.save()
 
-    def add_false_path_constraint(self, platform, from_, to):
+    def add_false_path_constraint(self, platform, from_, to, keep=True):
         # FIXME: false path constraints are currently not supported by the F4PGA toolchain
         print("WARNING: false path constraints are not supported by the F4PGA toolchain and are ignored.")
         return

@@ -283,9 +283,10 @@ TIMESPEC "TS{clk}" = PERIOD "PRD{clk}" """ + str(period) + """ ns HIGH 50%;
             clk=clk,
             )
 
-    def add_false_path_constraint(self, platform, from_, to):
-        from_.attr.add("keep")
-        to.attr.add("keep")
+    def add_false_path_constraint(self, platform, from_, to, keep=True):
+        if keep:
+            from_.attr.add("keep")
+            to.attr.add("keep")
         platform.add_platform_command(
             """
 NET "{from_}" TNM_NET = "TIG{from_}";

@@ -435,7 +435,7 @@ class SimVerilatorToolchain:
     def add_period_constraint(self, platform, clk, period, keep=True, name=None):
         pass
 
-    def add_false_path_constraint(self, platform, from_, to):
+    def add_false_path_constraint(self, platform, from_, to, keep=True):
         pass
 
 
