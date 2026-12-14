@@ -360,6 +360,6 @@ class MicrosemiLiberoSoCToolchain(GenericToolchain):
         if subprocess.call(shell + [script]) != 0:
            raise OSError("Subprocess failed")
 
-    def add_false_path_constraint(self, platform, from_, to):
+    def add_false_path_constraint(self, platform, from_, to, keep=True):
         if (to, from_) not in self.false_paths:
             self.false_paths.add((from_, to))

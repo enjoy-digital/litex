@@ -755,5 +755,32 @@ class TestGowinCST(unittest.TestCase):
         self.assertNotIn('IO_LOC "rx_n"', cst)
 
 
+class TestToolchainConstraintSignatures(unittest.TestCase):
+    def test_false_path_constraint_accepts_keep(self):
+        # The SoC calls the toolchain's add_false_path_constraint() with keep=False for the
+        # transceiver output clocks: each toolchain that overrides it has to take the argument.
+        import importlib
+        import inspect
+
+        toolchains = {
+            "litex.build.generic_toolchain"    : "GenericToolchain",
+            "litex.build.xilinx.yosys_nextpnr" : "XilinxYosysNextpnrToolchain",
+            "litex.build.xilinx.f4pga"         : "F4PGAToolchain",
+            "litex.build.xilinx.ise"           : "XilinxISEToolchain",
+            "litex.build.xilinx.vivado"        : "XilinxVivadoToolchain",
+            "litex.build.microsemi.libero_soc" : "MicrosemiLiberoSoCToolchain",
+            "litex.build.sim.verilator"        : "SimVerilatorToolchain",
+        }
+        for module, name in toolchains.items():
+            with self.subTest(toolchain=name):
+                try:
+                    toolchain = getattr(importlib.import_module(module), name)
+                except ImportError as e: # Optional dependency of the toolchain (ex: F4PGA).
+                    self.skipTest(str(e))
+                parameters = inspect.signature(toolchain.add_false_path_constraint).parameters
+                self.assertIn("keep", parameters)
+                self.assertIs(parameters["keep"].default, True)
+
+
 if __name__ == "__main__":
     unittest.main()
