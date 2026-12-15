@@ -871,7 +871,7 @@ def _svd_enumerated_values(field):
 
     return values
 
-def get_csr_svd(soc, vendor="litex", name="soc", description=None):
+def get_csr_svd(soc, vendor="litex", name="soc", description=None, with_date=True):
     def sub_csr_bit_range(busword, csr, offset):
         nwords = (csr.size + busword - 1)//busword
         i = nwords - offset - 1
@@ -953,12 +953,13 @@ def get_csr_svd(soc, vendor="litex", name="soc", description=None):
     svd.append('<device schemaVersion="1.1" xmlns:xs="http://www.w3.org/2001/XMLSchema-instance" xs:noNamespaceSchemaLocation="CMSIS-SVD.xsd" >')
     svd.append('    <vendor>{}</vendor>'.format(vendor))
     svd.append('    <name>{}</name>'.format(name.upper()))
-    if description is not None:
-        svd.append('    <description>{}</description>'.format(_svd_cdata(reflow(description))))
-    else:
-        fmt = "%Y-%m-%d %H:%M:%S"
-        build_time = datetime.datetime.fromtimestamp(time.time()).strftime(fmt)
-        svd.append('    <description>{}</description>'.format(_svd_cdata(reflow("Litex SoC " + build_time))))
+    if description is None:
+        description = "Litex SoC"
+        if with_date:
+            fmt = "%Y-%m-%d %H:%M:%S"
+            build_time = datetime.datetime.fromtimestamp(time.time()).strftime(fmt)
+            description += " " + build_time
+    svd.append('    <description>{}</description>'.format(_svd_cdata(reflow(description))))
     svd.append('')
     svd.append('    <addressUnitBits>8</addressUnitBits>')
     svd.append('    <width>32</width>')
