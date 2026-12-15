@@ -1166,7 +1166,7 @@ class VideoFrameBuffer(LiteXModule):
 # Generic (Very Generic PHY supporting VGA/DVI and variations).
 
 class VideoGenericPHY(LiteXModule):
-    def __init__(self, pads, clock_domain="sys", with_clk_ddr_output=True):
+    def __init__(self, pads, clock_domain="sys", with_clk_ddr_output=True, with_sync=True):
         self.sink = sink = stream.Endpoint(video_data_layout)
 
         # # #
@@ -1184,12 +1184,21 @@ class VideoGenericPHY(LiteXModule):
         # Drive Controls.
         if hasattr(pads, "de"):
             self.specials += SDROutput(i=sink.de, o=pads.de, clk=ClockSignal(clock_domain))
-        if hasattr(pads, "hsync_n") and hasattr(pads, "vsync_n"):
-            self.specials += SDROutput(i=~sink.hsync, o=pads.hsync_n, clk=ClockSignal(clock_domain))
-            self.specials += SDROutput(i=~sink.vsync, o=pads.vsync_n, clk=ClockSignal(clock_domain))
-        else:
-            self.specials += SDROutput(i=sink.hsync,  o=pads.hsync,   clk=ClockSignal(clock_domain))
-            self.specials += SDROutput(i=sink.vsync,  o=pads.vsync,   clk=ClockSignal(clock_domain))
+        # Syncs are driven by default and their pads are then required; with_sync=False disables them
+        # explicitly (ex: LCD panels used in DE mode, where sync pulses can disturb them).
+        if with_sync:
+            if hasattr(pads, "hsync_n") and hasattr(pads, "vsync_n"):
+                self.specials += SDROutput(i=~sink.hsync, o=pads.hsync_n, clk=ClockSignal(clock_domain))
+                self.specials += SDROutput(i=~sink.vsync, o=pads.vsync_n, clk=ClockSignal(clock_domain))
+            elif hasattr(pads, "hsync") and hasattr(pads, "vsync"):
+                self.specials += SDROutput(i=sink.hsync,  o=pads.hsync,   clk=ClockSignal(clock_domain))
+                self.specials += SDROutput(i=sink.vsync,  o=pads.vsync,   clk=ClockSignal(clock_domain))
+            else:
+                raise ValueError(
+                    "VideoGenericPHY: hsync/vsync (or hsync_n/vsync_n) pads are required; "
+                    "use with_sync=False to not drive the syncs (DE mode).")
+        elif not hasattr(pads, "de"):
+            raise ValueError("VideoGenericPHY: with_sync=False (DE mode) requires a de pad.")
 
         # Drive Datas.
         cbits_r  = len(pads.r)

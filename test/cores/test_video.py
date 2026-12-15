@@ -508,16 +508,16 @@ class _PHYPads:
     VideoGenericPHY probes `hasattr(pads, ...)` to decide which outputs to
     drive, so tests pick the subset they want by omitting attributes.
     """
-    def __init__(self, cbits=8, pos_sync=True, with_de=True, with_clk=False):
+    def __init__(self, cbits=8, pos_sync=True, with_de=True, with_clk=False, with_sync=True):
         self.r = Signal(cbits)
         self.g = Signal(cbits)
         self.b = Signal(cbits)
         if with_de:
             self.de = Signal()
-        if pos_sync:
+        if with_sync and pos_sync:
             self.hsync = Signal()
             self.vsync = Signal()
-        else:
+        elif with_sync:
             self.hsync_n = Signal()
             self.vsync_n = Signal()
         if with_clk:
@@ -527,13 +527,13 @@ class _PHYPads:
 class _PHYHarness(Module):
     """PHY + synthetic sink.  The PHY always asserts ready on its sink so we
     can ignore back-pressure and simply step pixel values in."""
-    def __init__(self, **pad_kwargs):
+    def __init__(self, phy_with_sync=True, **pad_kwargs):
         self.pads = _PHYPads(**pad_kwargs)
         # VideoGenericPHY uses `with_clk_ddr_output=True` by default, but the
         # DDROutput lowering pulls in an extra clock domain we don't need — so
         # turn it off when the test provides `clk` explicitly.  When the test
         # omits `clk`, the PHY simply skips the clock output logic.
-        self.submodules.phy = VideoGenericPHY(self.pads, with_clk_ddr_output=False)
+        self.submodules.phy = VideoGenericPHY(self.pads, with_clk_ddr_output=False, with_sync=phy_with_sync)
         self.sink = self.phy.sink
 
 
@@ -603,6 +603,46 @@ class TestVideoGenericPHY(unittest.TestCase):
             self.assertEqual((yield dut.pads.vsync_n), 1)
 
         _run(dut, gen(dut), clocks=_SDR_CLOCKS)
+
+    def test_de_only_pads_without_sync(self):
+        """with_sync=False (ex: LCD panels used in DE mode) supports pads without hsync/vsync: data
+        and de are driven, no sync output is created."""
+        dut = _PHYHarness(phy_with_sync=False, with_de=True, with_sync=False)
+        self.assertFalse(hasattr(dut.pads, "hsync") or hasattr(dut.pads, "vsync"))
+
+        def gen(dut):
+            yield from self._drive(dut, r=0x12, g=0x34, b=0x56, de=1, hsync=1, vsync=1)
+            yield
+            yield
+            self.assertEqual((yield dut.pads.r),  0x12)
+            self.assertEqual((yield dut.pads.g),  0x34)
+            self.assertEqual((yield dut.pads.b),  0x56)
+            self.assertEqual((yield dut.pads.de), 1)
+
+        _run(dut, gen(dut), clocks=_SDR_CLOCKS)
+
+    def test_with_sync_false_leaves_sync_pads_undriven(self):
+        """with_sync=False doesn't drive the syncs even when their pads exist."""
+        dut = _PHYHarness(phy_with_sync=False, pos_sync=True, with_de=True)
+
+        def gen(dut):
+            yield from self._drive(dut, r=0x12, g=0x34, b=0x56, de=1, hsync=1, vsync=1)
+            yield
+            yield
+            self.assertEqual((yield dut.pads.de),    1)
+            self.assertEqual((yield dut.pads.hsync), 0)
+            self.assertEqual((yield dut.pads.vsync), 0)
+
+        _run(dut, gen(dut), clocks=_SDR_CLOCKS)
+
+    def test_missing_sync_pads_raise(self):
+        """Missing sync pads are an error unless the syncs are explicitly disabled."""
+        with self.assertRaises(ValueError):
+            _PHYHarness(with_de=True, with_sync=False)
+
+    def test_with_sync_false_requires_de(self):
+        with self.assertRaises(ValueError):
+            _PHYHarness(phy_with_sync=False, with_de=False, with_sync=False)
 
     def test_narrow_channel_takes_msbs(self):
         """When the pad bus is narrower than 8 bits the PHY selects the MSBs
