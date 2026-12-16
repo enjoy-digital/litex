@@ -9,6 +9,7 @@ regression cases found in designs and random expressions in the Verilog contexts
 
 import random
 import unittest
+import warnings
 from functools import reduce
 from operator import add
 
@@ -47,6 +48,8 @@ def regression_cases():
         ("unsigned_subtraction_compare", [4, 4], lambda a, b: ((a - b) < 0, 1)),
         # Right shift of a sum (average): carry truncated in Verilog.
         ("average", [4, 4], lambda a, b: ((a + b) >> 1, 4)),
+        # Inverted comparisons: ~ on the bool of a comparison (deprecated since Python 3.12).
+        ("inverted_compare", [4, 4], lambda a, b: (Cat(~(a == b), ~((a < b) & (a != 0))), 2)),
     ]
 
 class RegressionModule(Module):
@@ -97,7 +100,8 @@ def simulate(module, vectors):
 class TestVerilogSemantics(unittest.TestCase):
     def test_regressions_simulator(self):
         for name, inputs, make in regression_cases():
-            with self.subTest(name):
+            with self.subTest(name), warnings.catch_warnings():
+                warnings.simplefilter("error", DeprecationWarning)
                 m = RegressionModule(inputs, make)
                 vectors = all_vectors(m, random.Random(0))
                 self.assertEqual(module_mismatches(m, vectors, simulate(m, vectors))[:4], [])
