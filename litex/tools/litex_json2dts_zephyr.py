@@ -185,6 +185,16 @@ def ethmac_handler(name, parm, csr):
     dtsi = dts_reg(registers)
     dtsi += dts_reg_names(registers)
     dtsi += dts_intr(name, csr)
+    # PTP Hardware Clock the frames are timestamped with (add_ethernet(with_ptp=True)).
+    ptp_name = name.replace('mac', 'ptp')
+    if ptp_name != name and len(get_registers_of(ptp_name, csr)) != 0:
+        dtsi += indent('ptp-clock = <&{}>;\n'.format(_overlay_handlers[ptp_name]['alias']))
+    return dtsi
+
+def ethptp_handler(name, parm, csr):
+    dtsi = peripheral_handler(name, parm, csr)
+    # The clock is not in every SoC, so the node Zephyr has for it is disabled.
+    dtsi += indent('status = "okay";\n')
     return dtsi
 
 def ethphy_mdio_handler(name, parm, csr):
@@ -351,6 +361,14 @@ _overlay_handlers = {
         'compatible': 'litex,liteeth',
         'node': 'ethernet',
     },
+    'ethptp': {
+        'handler': ethptp_handler,
+        'alias': 'ptp_clock0',
+        'compatible': 'litex,liteeth-ptp-clock',
+        'node': 'ptp_clock',
+        # Not in every SoC, nor in every Zephyr tree: leave the node alone when not there.
+        'disable_handler': False,
+    },
     'ethphy': {
         'handler': ethphy_mdio_handler,
         'alias': 'mdio0',
@@ -399,6 +417,7 @@ _overlay_handlers = {
     },
     'i2s_rx': {
         'handler': i2s_handler,
+        'alias': 'i2s_rx0',
         'compatible': 'litex,i2s',
         'node': 'i2s_rx',
         'soc_props': [
@@ -408,6 +427,7 @@ _overlay_handlers = {
     },
     'i2s_tx': {
         'handler': i2s_handler,
+        'alias': 'i2s_tx0',
         'compatible': 'litex,i2s',
         'node': 'i2s_tx',
         'soc_props': [
