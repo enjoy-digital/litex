@@ -252,7 +252,13 @@ class CVA6(CPU):
         self.jtag_tdi  = Signal()
         self.jtag_tdo  = Signal()
 
-        tdo_oe = Signal()
+        self.comb += [
+            self.jtag_tck.eq(pads.tck),
+            self.jtag_tms.eq(pads.tms),
+            self.jtag_tdi.eq(pads.tdi),
+            self.jtag_trst.eq(pads.ntrst),
+            pads.tdo.eq(self.jtag_tdo),
+        ]
 
         self.cpu_params.update(
             i_trst_n = self.jtag_trst,
