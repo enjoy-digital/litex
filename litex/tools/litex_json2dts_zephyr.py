@@ -140,7 +140,8 @@ def cpu_handler(name, parm, csr):
         freq = csr['constants'].get('config_cpu_clk_freq', freq)
 
     dtsi = indent("clock-frequency = <{}>;\n".format(freq))
-    dtsi += indent("timebase-frequency = <{}>;\n".format(sys_freq))
+    timebase = csr['constants'].get('config_cpu_timebase_frequency', sys_freq)
+    dtsi += indent("timebase-frequency = <{}>;\n".format(timebase))
 
     cpu_isa = csr['constants'].get('config_cpu_isa')
     if csr['constants'].get('config_cpu_family') == 'riscv' and cpu_isa is not None:
