@@ -25,7 +25,7 @@ def read_subframe(output, previous, preamble):
         previous = second
     assert payload & 0xff == 0
     assert (payload >> 24) & 3 == 0  # Valid PCM, no user bit.
-    assert payload.bit_count() % 2 == 0
+    assert bin(payload).count("1") % 2 == 0
     return (payload >> 8) & 0xffff, (payload >> 26) & 1, previous
 
 
