@@ -47,6 +47,16 @@ class Packet:
         self.datas  = datas
 
 
+class TestSingleEndpoint(unittest.TestCase):
+    def test_endpoints_list_not_modified(self):
+        masters = [Endpoint([("data", 8)])]
+        slaves  = [Endpoint([("data", 8)])]
+        Arbiter(masters, Endpoint([("data", 8)]))
+        Dispatcher(Endpoint([("data", 8)]), slaves)
+        self.assertEqual(len(masters), 1)
+        self.assertEqual(len(slaves),  1)
+
+
 class TestPacket(unittest.TestCase):
     def test_header_get_field_width_mismatch(self):
         header = Header(

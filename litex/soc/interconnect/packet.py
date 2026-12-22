@@ -43,7 +43,7 @@ class Arbiter(LiteXModule):
             pass
         elif len(masters) == 1:
             self.grant = Signal()
-            self.comb += masters.pop().connect(slave, **kwargs)
+            self.comb += masters[0].connect(slave, **kwargs)
         else:
             self.rr = RoundRobin(len(masters))
             self.grant = self.rr.grant
@@ -62,7 +62,7 @@ class Dispatcher(LiteXModule):
         if len(slaves) == 0:
             self.sel = Signal()
         elif len(slaves) == 1 and not one_hot:
-            self.comb += master.connect(slaves.pop(), **kwargs)
+            self.comb += master.connect(slaves[0], **kwargs)
             self.sel = Signal()
         else:
             if one_hot:
