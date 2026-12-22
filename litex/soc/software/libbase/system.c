@@ -4,13 +4,21 @@
 #include <generated/mem.h>
 #include <generated/csr.h>
 
+/* Regions behind a L2 cache, main_ram when not described by the SoC. */
+#if defined(CONFIG_L2_SIZE) && !defined(L2_CACHES) && defined(MAIN_RAM_BASE_VA)
+#define L2_CACHES(f) f(MAIN_RAM_BASE_VA, CONFIG_L2_SIZE)
+#endif
+
 void flush_l2_cache(void)
 {
-#ifdef CONFIG_L2_SIZE
+#ifdef L2_CACHES
 	unsigned int i;
-	for(i=0;i<2*CONFIG_L2_SIZE/4;i++) {
-		((volatile unsigned int *) MAIN_RAM_BASE_VA)[i];
+#define FLUSH_L2_CACHE(base, size) \
+	for(i=0;i<2*(size)/4;i++) { \
+		((volatile unsigned int *) (base))[i]; \
 	}
+	L2_CACHES(FLUSH_L2_CACHE)
+#undef FLUSH_L2_CACHE
 #endif
 }
 

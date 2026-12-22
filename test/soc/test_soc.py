@@ -1480,6 +1480,25 @@ class TestSoC(unittest.TestCase):
                 self.assertIsInstance(soc.bus.slaves["main_ram"], interface_cls)
                 self.assertEqual(soc.constants["CONFIG_L2_SIZE"], 16*1024)
 
+    def test_l2_caches_on_several_regions(self):
+        # Each region has its own L2 cache, exported to the software for the flush.
+        from litex.soc.integration.export import get_mem_header
+
+        soc = SoC(_FakePlatform(), sys_clk_freq=100e6)
+        for n, (name, size) in enumerate([("main_ram", 8*1024), ("hyperram", 16*1024), ("other", 0), ("last", 4*1024)]):
+            soc.add_hyperram(
+                name          = f"hyperram{n}",
+                pads          = _HyperRamPads(),
+                region_name   = name,
+                origin        = 0x4000_0000 + n*0x100_0000,
+                size          = 0x10_0000,
+                l2_cache_size = size,
+                with_csr      = False,
+            )
+        self.assertEqual(soc.constants["CONFIG_L2_SIZE"], 16*1024)
+        header = get_mem_header(soc.bus.regions)
+        self.assertIn("#define L2_CACHES(f) f(MAIN_RAM_BASE_VA, 8192) f(HYPERRAM_BASE_VA, 16384) f(LAST_BASE_VA, 4096)\n", header)
+
     def test_add_hyperram_rejects_invalid_l2_cache_size(self):
         soc = SoC(_FakePlatform(), sys_clk_freq=100e6)
 

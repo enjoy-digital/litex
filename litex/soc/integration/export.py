@@ -172,6 +172,15 @@ def get_mem_header(regions, cpu=None):
         r += f"#define {name.upper()}_SIZE 0x{region.size:08x}\n"
         r += "#endif\n\n"
 
+    # Regions with a L2 Cache: L2_CACHES(f) expands to f(base, size) for each of them.
+    l2_regions = {name: region for name, region in regions.items() if getattr(region, "l2_size", 0)}
+    if l2_regions:
+        r += "#ifndef L2_CACHES\n"
+        r += "#define L2_CACHES(f)"
+        for name, region in l2_regions.items():
+            r += f" f({name.upper()}_BASE_VA, {region.l2_size})"
+        r += "\n#endif\n\n"
+
     r += "#ifndef MEM_REGIONS\n"
     r += "#define MEM_REGIONS \""
     if len(regions):
