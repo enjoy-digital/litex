@@ -76,6 +76,9 @@ class _Harness(Module):
         self.term_colums     = terminal.term_colums
         self.term_lines      = terminal.term_lines
         self.y_term_rollover = terminal.y_term_rollover
+        self.x_term          = Signal(7)
+        self.y_term          = Signal(8)
+        self.comb += Cat(self.x_term, self.y_term).eq(next(port for port in terminal.term_mem.ports if port.we is not None).adr)
         self.csi_enabled     = with_csi_interpreter
         self.fifo_valid      = terminal.uart_fifo.source.valid
 
@@ -606,6 +609,32 @@ class TestPalette(unittest.TestCase):
                         yield
                     rgb = yield from _sample_pixel(dut, hcount=0, vcount=0, hres=40, vres=32)
                     self.assertEqual(rgb, rgb_ref)
+
+                _run(dut, gen(dut))
+
+
+class TestExtendedCursorPosition(unittest.TestCase):
+    """ESC[<row>;<col>H stays on the screen."""
+
+    def test_cursor_position_is_clamped(self):
+        # hres=80 / vres=64: 4 lines of 80 visible columns.
+        for sequence, col, row in [
+            ("\x1b[2;3H",      2,  1),
+            ("\x1b[0;0H",      0,  0),
+            ("\x1b[5;1H",      0,  3),
+            ("\x1b[999;1H",    0,  3),
+            ("\x1b[1;999H",    79, 0),
+            ("\x1b[256;256H",  79, 3),
+        ]:
+            with self.subTest(sequence=sequence):
+                dut = _Harness(hres=80, vres=64, with_extended_csi=True)
+
+                def gen(dut):
+                    yield from _wait_uart_idle(dut)
+                    yield from _uart_send(dut, sequence)
+                    yield from _wait_uart_idle(dut)
+                    self.assertEqual((yield dut.x_term), col)
+                    self.assertEqual((yield dut.y_term), row)
 
                 _run(dut, gen(dut))
 

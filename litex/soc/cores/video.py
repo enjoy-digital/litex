@@ -524,6 +524,10 @@ class CSIInterpreter(LiteXModule):
         cur_dirty    = Signal()  # True if any digit has been pushed into cur_param
         csi_final    = Signal(8)
 
+        # Next value of `cur_param` when a digit is received (before saturation).
+        next_param = Signal(12)
+        self.comb += next_param.eq(cur_param * 10 + sink.data[:4])
+
         def param_or_default(idx, default):
             # Returns the parsed param if present, else `default`.
             # `params_count > idx` tells us param `idx` was set.
@@ -558,7 +562,7 @@ class CSIInterpreter(LiteXModule):
                 # ASCII digit: accumulate into cur_param (decimal).
                 If((sink.data >= ord("0")) & (sink.data <= ord("9")),
                     sink.ready.eq(1),
-                    NextValue(cur_param, cur_param * 10 + (sink.data - ord("0"))),
+                    NextValue(cur_param, Mux(next_param > 255, 255, next_param)), # Saturate.
                     NextValue(cur_dirty, 1),
                 # Separator: push current accumulator if any digits were seen
                 # (an empty slot keeps the default via param_or_default).
@@ -595,8 +599,9 @@ class CSIInterpreter(LiteXModule):
         needs_ack = Signal()
         self.comb += [
             self.move_count.eq(param_or_default(0, 1)),
-            self.set_row.eq(param_or_default(0, 1) - 1),
-            self.set_col.eq(param_or_default(1, 1) - 1),
+            # 1-indexed in ANSI, with 0 equivalent to 1.
+            If(param_or_default(0, 1) != 0, self.set_row.eq(param_or_default(0, 1) - 1)),
+            If(param_or_default(1, 1) != 0, self.set_col.eq(param_or_default(1, 1) - 1)),
         ]
         fsm.act("DECODE-CSI",
             # SGR: ESC[<n>m — colour set.  N=0 or missing → default (0).
@@ -836,8 +841,17 @@ class VideoTerminal(LiteXModule):
                 If(csi_cmd_pending & ~uart_sink.valid,
                     self.csi_interpreter.cmd_ack.eq(1),
                     If(self.csi_interpreter.set_xy,
-                        NextValue(x_term, self.csi_interpreter.set_col),
-                        NextValue(y_term, self.csi_interpreter.set_row),
+                        # Clamp to the last visible column/line.
+                        If(self.csi_interpreter.set_col >= visible_cols,
+                            NextValue(x_term, visible_cols - 1)
+                        ).Else(
+                            NextValue(x_term, self.csi_interpreter.set_col)
+                        ),
+                        If(self.csi_interpreter.set_row >= term_lines,
+                            NextValue(y_term, term_lines - 1)
+                        ).Else(
+                            NextValue(y_term, self.csi_interpreter.set_row)
+                        ),
                     ),
                     If(self.csi_interpreter.clear_line,
                         NextState("CLEAR-X")
