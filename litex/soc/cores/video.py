@@ -653,14 +653,15 @@ class VideoTerminal(LiteXModule):
     # When the caller opts into `with_extended_csi=True` but does not supply
     # a palette, this 8-entry ANSI-ish table is used.  Index 0 stays at the
     # historical white so non-coloured text still looks unchanged.
+    # Palette entries are 0xBBGGRR (red in the low byte).
     default_extended_palette = [
         0xffffff,  # 0 default (white)
-        0xe01b24,  # 1 red       — ESC[91m
+        0x241be0,  # 1 red       — ESC[91m
         0x89e234,  # 2 green     — ESC[92m
-        0xf6d32d,  # 3 yellow    — ESC[93m
-        0x1c71d8,  # 4 blue      — ESC[94m
-        0x9141ac,  # 5 magenta   — ESC[95m
-        0x2aa198,  # 6 cyan      — ESC[96m
+        0x2dd3f6,  # 3 yellow    — ESC[93m
+        0xd8711c,  # 4 blue      — ESC[94m
+        0xac4191,  # 5 magenta   — ESC[95m
+        0x98a12a,  # 6 cyan      — ESC[96m
         0xffffff,  # 7 bright    — ESC[97m
     ]
 
@@ -683,7 +684,7 @@ class VideoTerminal(LiteXModule):
         if visible_cols is None:
             visible_cols = 80
 
-        # Palette: index → 24-bit RGB.  Defaults differ based on whether the
+        # Palette: index → 0xBBGGRR.  Defaults differ based on whether the
         # extended CSI interpreter is in use (which can address up to 8
         # palette entries); both defaults keep index 0 at the historical
         # white so existing hardware renders the same as before.

@@ -492,10 +492,10 @@ class _PixelHarness(Module):
     source endpoint.
     """
 
-    def __init__(self, hres=40, vres=32, palette=None, font=None):
+    def __init__(self, hres=40, vres=32, palette=None, font=None, with_extended_csi=False):
         if font is None:
             font = _blank_font()
-        kwargs = dict(hres=hres, vres=vres, font=font)
+        kwargs = dict(hres=hres, vres=vres, font=font, with_extended_csi=with_extended_csi)
         if palette is not None:
             kwargs["palette"] = palette
         self.submodules.terminal = terminal = VideoTerminal(**kwargs)
@@ -591,6 +591,23 @@ class TestPalette(unittest.TestCase):
                 "default colour should resolve to palette[0]")
 
         _run(dut, gen(dut))
+
+    def test_extended_palette_colors(self):
+        font = self._build_font_with_solid_char(ord("A"), 0)
+        for code, rgb_ref in [(91, (0xe0, 0x1b, 0x24)), (94, (0x1c, 0x71, 0xd8))]: # Red, Blue.
+            with self.subTest(code=code):
+                dut = _PixelHarness(hres=40, vres=32, font=font, with_extended_csi=True)
+
+                def gen(dut):
+                    for _ in range(40 * 32 // 8 + 64):
+                        yield
+                    yield from _uart_send(dut, f"\x1b[{code}mA")
+                    for _ in range(64):
+                        yield
+                    rgb = yield from _sample_pixel(dut, hcount=0, vcount=0, hres=40, vres=32)
+                    self.assertEqual(rgb, rgb_ref)
+
+                _run(dut, gen(dut))
 
 
 if __name__ == "__main__":
