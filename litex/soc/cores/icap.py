@@ -97,6 +97,8 @@ class ICAP(LiteXModule):
         if clk_divider <= 1 or not math.log2(clk_divider).is_integer():
             raise ValueError("ICAP clock divider must be a power of two > 1.")
 
+        self.clk_divider = clk_divider
+
         # Create slow ICAP Clk.
         self.cd_icap = ClockDomain()
         if external_clock is None:
@@ -279,7 +281,7 @@ class ICAP(LiteXModule):
         )
 
     def add_timing_constraints(self, platform, sys_clk_freq, sys_clk):
-        platform.add_period_constraint(self.cd_icap.clk, 16*1e9/sys_clk_freq)
+        platform.add_period_constraint(self.cd_icap.clk, self.clk_divider*1e9/sys_clk_freq)
         platform.add_false_path_constraints(self.cd_icap.clk, sys_clk)
 
 
@@ -301,7 +303,9 @@ class ICAPBitstream(LiteXModule):
 
         # # #
 
-        # Create slow icap_clk (sys_clk/4) ---------------------------------------------------------
+        self.clk_divider = icap_clk_div
+
+        # Create slow icap_clk (sys_clk/icap_clk_div) ----------------------------------------------
         icap_clk_counter = Signal(log2_int(icap_clk_div))
         self.cd_icap = ClockDomain()
         self.sync += icap_clk_counter.eq(icap_clk_counter + 1)
@@ -339,5 +343,5 @@ class ICAPBitstream(LiteXModule):
             )
 
     def add_timing_constraints(self, platform, sys_clk_freq, sys_clk):
-        platform.add_period_constraint(self.cd_icap.clk, 16*1e9/sys_clk_freq)
+        platform.add_period_constraint(self.cd_icap.clk, self.clk_divider*1e9/sys_clk_freq)
         platform.add_false_path_constraints(self.cd_icap.clk, sys_clk)

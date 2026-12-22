@@ -99,3 +99,23 @@ class TestICAP(unittest.TestCase):
 
     def test_icap_bitstream_syntax(self):
         dut = ICAPBitstream(simulation=True)
+
+    def test_icap_timing_constraints(self):
+        class Platform:
+            def add_period_constraint(self, clk, period):
+                self.period = period
+
+            def add_false_path_constraints(self, *clks):
+                pass
+
+        for dut, divider in [
+            (ICAP(simulation=True),                           16),
+            (ICAP(clk_divider=4, simulation=True),             4),
+            (ICAP(clk_divider=32, simulation=True),           32),
+            (ICAPBitstream(simulation=True),                   4),
+            (ICAPBitstream(icap_clk_div=8, simulation=True),   8),
+        ]:
+            with self.subTest(dut=dut.__class__.__name__, divider=divider):
+                platform = Platform()
+                dut.add_timing_constraints(platform, 100e6, Signal())
+                self.assertAlmostEqual(platform.period, divider*10)
