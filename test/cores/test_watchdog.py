@@ -145,6 +145,48 @@ class TestWatchdog(unittest.TestCase):
         with self.assertRaises(AssertionError):
             Watchdog(width=8, initial_cycles=2**8)
 
+    def _reset_dut(self, reset_delay):
+        crg_rst = Signal()
+        dut     = Watchdog(width=16, crg_rst=crg_rst, reset_delay=reset_delay)
+        dut.crg_rst = crg_rst
+        return dut
+
+    def test_reset_only_after_timeout(self):
+        # reset_delay=0 (default) used to hold crg_rst asserted, even with the watchdog disabled.
+        for reset_delay in [0, 1, 8]:
+            with self.subTest(reset_delay=reset_delay):
+                dut = self._reset_dut(reset_delay)
+
+                def gen():
+                    for _ in range(16):
+                        self.assertEqual((yield dut.crg_rst), 0)
+                        yield
+                    yield from dut._cycles.write(20)
+                    yield from dut._control.write(ENABLE | FEED | RESET)
+                    while (yield dut.execute) == 0:
+                        self.assertEqual((yield dut.crg_rst), 0)
+                        yield
+                    for _ in range(reset_delay):
+                        self.assertEqual((yield dut.crg_rst), 0)
+                        yield
+                    self.assertEqual((yield dut.crg_rst), 1)
+                run_simulation(dut, gen())
+
+    def test_no_reset_when_rearmed_after_timeout(self):
+        # Expire without reset, then feed and enable the reset in the same write.
+        dut = self._reset_dut(reset_delay=0)
+
+        def gen():
+            yield from dut._cycles.write(20)
+            yield from dut._control.write(ENABLE | FEED)
+            while (yield dut.execute) == 0:
+                yield
+            yield from dut._control.write(ENABLE | FEED | RESET)
+            for _ in range(16):
+                self.assertEqual((yield dut.crg_rst), 0)
+                yield
+        run_simulation(dut, gen())
+
 
 if __name__ == "__main__":
     unittest.main()
