@@ -136,6 +136,13 @@ class TestCSRBusInterconnect(unittest.TestCase):
 
         run_simulation(dut, gen())
 
+class TestCSRBusInterface(unittest.TestCase):
+    def test_like(self):
+        bus  = csr_bus.Interface(data_width=32, address_width=12, alignment=64)
+        like = csr_bus.Interface.like(bus)
+        for name in ["data_width", "address_width", "alignment"]:
+            self.assertEqual(getattr(like, name), getattr(bus, name))
+
 
 if __name__ == "__main__":
     unittest.main()
