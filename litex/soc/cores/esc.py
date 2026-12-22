@@ -23,19 +23,19 @@ class DShotTimings:
         self.tgap = 16*self.period # FIXME: Refine.
 
 class D150Timings(DShotTimings):
-    t1h    = 5.00e6
-    t0h    = 2.50e6
-    period = 6.67e6
+    t1h    = 5.00e-6
+    t0h    = 2.50e-6
+    period = 6.67e-6
 
 class D300Timings(DShotTimings):
-    t1h    = 2.50e6
-    t0h    = 1.25e6
-    period = 3.33e6
+    t1h    = 2.50e-6
+    t0h    = 1.25e-6
+    period = 3.33e-6
 
 class D600Timings(DShotTimings):
-    t1h    = 1.250e6
-    t0h    = 0.625e6
-    period = 1.670e6
+    t1h    = 1.250e-6
+    t0h    = 0.625e-6
+    period = 1.670e-6
 
 # ESCDShot Core ------------------------------------------------------------------------------------
 
@@ -87,7 +87,7 @@ class ESCDShot(LiteXModule):
         esc_pad = Signal() # Or platform.request("X") with X = esc pin name.
 
         from litex.soc.cores.esc import ESCDShot
-        self.esc0 = ESCDShot(esc_pad, sys_clk_freq, protocol="DSHOT150")
+        self.esc0 = ESCDShot(esc_pad, sys_clk_freq, protocol="D150")
 
         # Test script:
         # ------------
