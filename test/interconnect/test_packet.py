@@ -1360,3 +1360,61 @@ class TestPacketByteEnable(unittest.TestCase):
             for beat in got:
                 for name, value in sent["params"].items():
                     self.assertEqual(beat[name], value, name)
+
+class TestPacketFIFOOversize(unittest.TestCase):
+    def run_fifo(self, lengths, payload_depth, buffered, seed):
+        layout    = EndpointDescription([("data", 16)], [("tag", 8)])
+        dut       = PacketFIFO(layout, payload_depth=payload_depth, param_depth=2, buffered=buffered)
+        packets   = []
+        overflows = []
+        prng      = random.Random(seed)
+
+        def generator():
+            for tag, length in enumerate(lengths):
+                for n in range(length):
+                    while prng.random() < 0.2:
+                        yield
+                    yield dut.sink.valid.eq(1)
+                    yield dut.sink.data.eq((tag << 8) | n)
+                    yield dut.sink.tag.eq(tag)
+                    yield dut.sink.last.eq(n == (length - 1))
+                    yield
+                    cycles = 0
+                    while not (yield dut.sink.ready):
+                        cycles += 1
+                        self.assertLess(cycles, 1000, "sink blocked")
+                        yield
+                    yield dut.sink.valid.eq(0)
+            for _ in range(500):
+                yield
+
+        @passive
+        def checker():
+            datas = []
+            while True:
+                yield dut.source.ready.eq(prng.random() < 0.5)
+                yield
+                if (yield dut.overflow):
+                    overflows.append(1)
+                if (yield dut.source.valid) and (yield dut.source.ready):
+                    datas.append((yield dut.source.data))
+                    if (yield dut.source.last):
+                        packets.append(((yield dut.source.tag), datas))
+                        datas = []
+
+        run_simulation(dut, [generator(), checker()])
+        return packets, len(overflows)
+
+    def test_oversize_packets_are_dropped(self):
+        for buffered in [False, True]:
+            for payload_depth in [1, 2, 8]:
+                # The output register of buffered FIFOs (depth >= 2) stores an additional word.
+                capacity = payload_depth + (buffered and payload_depth >= 2)
+                lengths  = [1, capacity, capacity + 1, 1, capacity, 3*capacity, capacity + 2, capacity, 1, 1]
+                for seed in range(8):
+                    with self.subTest(buffered=buffered, payload_depth=payload_depth, seed=seed):
+                        packets, overflows = self.run_fifo(lengths, payload_depth, buffered, seed)
+                        self.assertEqual(packets, [
+                            (tag, [(tag << 8) | n for n in range(length)])
+                            for tag, length in enumerate(lengths) if length <= capacity])
+                        self.assertEqual(overflows, sum(length > capacity for length in lengths))
