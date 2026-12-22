@@ -4,6 +4,8 @@
 # Copyright (c) 2026 Florent Kermarrec <florent@enjoy-digital.fr>
 # SPDX-License-Identifier: BSD-2-Clause
 
+import math
+
 from migen import *
 
 from litex.gen import *
@@ -63,59 +65,58 @@ class SPILCD(LiteXModule):
         if hasattr(pads, "backlight"):
             self.comb += pads.backlight.eq(self.control.fields.backlight)
 
-        if with_pixel_stream:
+        if not with_pixel_stream:
+            self.comb += [
+                pads.clk.eq( spi_pads.clk),
+                pads.mosi.eq(spi_pads.mosi),
+                pads.cs_n.eq(spi_pads.cs_n),
+            ]
+        else:
             self.sink = stream.Endpoint([("data", 16)])
             self.pixel_enable = CSRStorage()
             self.pixel_enabled = self.pixel_enable.storage
 
-            clk_divider = max(2, int(round(sys_clk_freq / spi_clk_freq)))
-            clk_counter = Signal(max=max(2, clk_divider//2))
+            half_period = max(1, math.ceil(sys_clk_freq/(2*spi_clk_freq)))
+            clk_counter = Signal(max=max(2, half_period))
             pixel_clk   = Signal()
-            pixel_mosi  = Signal()
-            pixel_cs_n  = Signal()
-
-            self.comb += [
-                pads.clk.eq(Mux(self.pixel_enabled, pixel_clk,  spi_pads.clk)),
-                pads.mosi.eq(Mux(self.pixel_enabled, pixel_mosi, spi_pads.mosi)),
-                pads.cs_n.eq(Mux(self.pixel_enabled, pixel_cs_n, spi_pads.cs_n)),
-                pixel_cs_n.eq(~self.pixel_enabled),
-            ]
-            if hasattr(pads, "dc"):
-                self.comb += pads.dc.eq(Mux(self.pixel_enabled, 1, self.control.fields.dc))
-
             pixel_shift = Signal(16)
             pixel_bit   = Signal(max=16)
 
+            self.comb += [
+                pads.clk.eq( Mux(self.pixel_enabled, pixel_clk,       spi_pads.clk)),
+                pads.mosi.eq(Mux(self.pixel_enabled, pixel_shift[-1], spi_pads.mosi)),
+                pads.cs_n.eq(Mux(self.pixel_enabled, 0,               spi_pads.cs_n)),
+            ]
+            if hasattr(pads, "dc"):
+                self.comb += If(self.pixel_enabled, pads.dc.eq(1))
+
+            # Send the pixels MSB first: MOSI is updated on the falling edge of the SPI Clk and
+            # sampled by the panel on its rising edge.
             pixel_fsm = FSM(reset_state="IDLE")
+            pixel_fsm = ResetInserter()(pixel_fsm)
             self.submodules.pixel_fsm = pixel_fsm
+            self.comb += pixel_fsm.reset.eq(~self.pixel_enabled)
             pixel_fsm.act("IDLE",
-                If(self.pixel_enabled & self.sink.valid,
+                NextValue(clk_counter, 0),
+                NextValue(pixel_clk,   0),
+                NextValue(pixel_bit,   0),
+                self.sink.ready.eq(self.pixel_enabled),
+                If(self.sink.valid & self.sink.ready,
                     NextValue(pixel_shift, self.sink.data),
-                    NextValue(pixel_bit, 0),
-                    self.sink.ready.eq(1),
                     NextState("SEND"),
                 )
             )
             pixel_fsm.act("SEND",
-                If(clk_counter == 0,
-                    pixel_mosi.eq(Array(pixel_shift)[15 - pixel_bit]),
-                    NextValue(pixel_bit, pixel_bit + 1),
-                    If(pixel_bit == 15,
-                        NextState("IDLE"),
+                NextValue(clk_counter, clk_counter + 1),
+                If(clk_counter == (half_period - 1),
+                    NextValue(clk_counter, 0),
+                    NextValue(pixel_clk, ~pixel_clk),
+                    If(pixel_clk,
+                        NextValue(pixel_shift, Cat(Signal(), pixel_shift[:-1])),
+                        NextValue(pixel_bit, pixel_bit + 1),
+                        If(pixel_bit == 15,
+                            NextState("IDLE"),
+                        ),
                     ),
                 )
             )
-
-            self.sync += [
-                If(self.pixel_enabled & (pixel_fsm.ongoing("SEND")),
-                    If(clk_counter == (clk_divider//2 - 1),
-                        clk_counter.eq(0),
-                        pixel_clk.eq(~pixel_clk),
-                    ).Else(
-                        clk_counter.eq(clk_counter + 1),
-                    )
-                ).Else(
-                    clk_counter.eq(0),
-                    pixel_clk.eq(0),
-                )
-            ]
