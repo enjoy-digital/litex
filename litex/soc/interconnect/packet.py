@@ -506,9 +506,15 @@ class Depacketizer(LiteXModule):
 # PacketFIFO ---------------------------------------------------------------------------------------
 
 class PacketFIFO(LiteXModule):
+    """Store and forward Packet FIFO.
+
+    A packet is only presented on ``source`` once fully stored: ``payload_depth`` has to be at least
+    the length of the largest packet. Larger packets are dropped and ``overflow`` is pulsed.
+    """
     def __init__(self, layout, payload_depth, param_depth=None, buffered=False):
         self.sink   = sink   = stream.Endpoint(layout)
         self.source = source = stream.Endpoint(layout)
+        self.overflow = overflow = Signal() # Pulsed when a packet is dropped.
 
         # # #
 
@@ -525,8 +531,11 @@ class PacketFIFO(LiteXModule):
         param_description   = stream.EndpointDescription(param_layout=param_layout)
         # Allow param dequeue/enqueue overlap on packet boundaries.
         param_depth         = param_depth + 1 # +1 to allow dequeuing current while enqueuing next.
-        self.payload_fifo = payload_fifo = stream.SyncFIFO(payload_description, payload_depth, buffered)
+        self.payload_fifo = payload_fifo = ResetInserter()(stream.SyncFIFO(payload_description, payload_depth, buffered))
         self.param_fifo   = param_fifo   = stream.SyncFIFO(param_description,   param_depth,   buffered)
+
+        drop    = Signal()                    # Dropping the current packet.
+        packets = Signal(max=param_depth + 2) # Complete packets stored.
 
         # Connect Sink to FIFOs.
         self.comb += [
@@ -535,9 +544,28 @@ class PacketFIFO(LiteXModule):
             # Qualify with payload_fifo.sink.ready: with the last beat stalled on a full payload
             # FIFO, the params would otherwise be (re-)enqueued every cycle, later replaying as
             # phantom packets with stale payload.
-            param_fifo.sink.valid.eq(sink.valid & sink.last & payload_fifo.sink.ready),
-            payload_fifo.sink.valid.eq(sink.valid & param_fifo.sink.ready),
-            sink.ready.eq(param_fifo.sink.ready & payload_fifo.sink.ready),
+            param_fifo.sink.valid.eq(sink.valid & sink.last & payload_fifo.sink.ready & ~drop),
+            payload_fifo.sink.valid.eq(sink.valid & param_fifo.sink.ready & ~drop),
+            sink.ready.eq((param_fifo.sink.ready & payload_fifo.sink.ready) | drop),
+        ]
+
+        # Drop packets larger than the payload FIFO: when it is full without any complete packet, it
+        # only contains the beginning of the current packet and nothing can free it. Flush it and
+        # discard the rest of the packet.
+        param_enqueue = param_fifo.sink.valid   & param_fifo.sink.ready
+        param_dequeue = param_fifo.source.valid & param_fifo.source.ready
+        self.comb += [
+            overflow.eq(sink.valid & ~drop & (packets == 0) &
+                payload_fifo.source.valid & ~payload_fifo.sink.ready),
+            payload_fifo.reset.eq(overflow),
+        ]
+        self.sync += [
+            packets.eq(packets + param_enqueue - param_dequeue),
+            If(overflow,
+                drop.eq(1)
+            ).Elif(sink.valid & sink.last,
+                drop.eq(0)
+            )
         ]
 
         # Connect FIFOs to Source.
