@@ -453,7 +453,8 @@ class Stream2Wishbone(LiteXModule):
             self.wishbone.stb.eq(1),
             self.wishbone.we.eq(1),
             self.wishbone.cyc.eq(1),
-            If(self.wishbone.ack,
+            # Also continue on bus errors, to keep the command in sync with the Host.
+            If(self.wishbone.ack | self.wishbone.err,
                 NextValue(words_count, words_count + 1),
                 NextValue(address, address + incr),
                 If(words_count_done,
@@ -468,7 +469,11 @@ class Stream2Wishbone(LiteXModule):
             self.wishbone.stb.eq(1),
             self.wishbone.we.eq(0),
             self.wishbone.cyc.eq(1),
-            If(self.wishbone.ack,
+            # Return all ones on bus errors, to not leave the Host without response.
+            If(self.wishbone.err & ~self.wishbone.ack,
+                NextValue(data, 2**data_width - 1),
+                NextState("SEND-DATA")
+            ).Elif(self.wishbone.ack,
                 NextValue(data, self.wishbone.dat_r),
                 NextState("SEND-DATA")
             )

@@ -11,6 +11,7 @@ from migen import *
 from litex.gen import *
 from litex.soc.interconnect import csr_bus, stream
 
+from litex.soc.cores.uart import CMD_READ_BURST_INCR, CMD_WRITE_BURST_INCR, Stream2Wishbone
 from litex.soc.cores.uart import (
     UART,
     UARTCrossover,
@@ -326,6 +327,54 @@ class TestUART(unittest.TestCase):
 
         run_simulation(dut, [tx_driver(dut), rx_driver(dut)])
         self.assertEqual(received, payload)
+
+    def test_stream2wishbone_bus_error(self):
+        # Accesses terminated with err only: reads have to respond and writes to complete.
+        dut   = Stream2Wishbone(clk_freq=int(100e3))
+        datas = []
+        stbs  = []
+
+        def send(datas):
+            for data in datas:
+                yield dut.sink.valid.eq(1)
+                yield dut.sink.data.eq(data)
+                yield
+                while not (yield dut.sink.ready):
+                    yield
+            yield dut.sink.valid.eq(0)
+
+        @passive
+        def bus():
+            # Word 1 responds with err, others with ack.
+            while True:
+                if (yield dut.wishbone.stb) and not (yield dut.wishbone.ack) and not (yield dut.wishbone.err):
+                    error = (yield dut.wishbone.adr) == 1
+                    stbs.append(((yield dut.wishbone.we), (yield dut.wishbone.adr)))
+                    yield dut.wishbone.dat_r.eq(0x01020304)
+                    yield dut.wishbone.err.eq(error)
+                    yield dut.wishbone.ack.eq(not error)
+                else:
+                    yield dut.wishbone.err.eq(0)
+                    yield dut.wishbone.ack.eq(0)
+                yield
+
+        @passive
+        def receive():
+            yield dut.source.ready.eq(1)
+            while True:
+                if (yield dut.source.valid):
+                    datas.append((yield dut.source.data))
+                yield
+
+        def generator():
+            yield from send([CMD_WRITE_BURST_INCR, 3, 0, 0, 0, 0] + [0]*12)
+            yield from send([CMD_READ_BURST_INCR,  3, 0, 0, 0, 0])
+            for _ in range(100):
+                yield
+
+        run_simulation(dut, [generator(), bus(), receive()])
+        self.assertEqual(stbs, [(1, 0), (1, 1), (1, 2), (0, 0), (0, 1), (0, 2)])
+        self.assertEqual(datas, [1, 2, 3, 4] + [0xff]*4 + [1, 2, 3, 4])
 
 
 if __name__ == "__main__":
