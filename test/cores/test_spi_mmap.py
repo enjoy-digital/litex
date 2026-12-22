@@ -73,7 +73,7 @@ class TestSPIMMAP(unittest.TestCase):
             #    0x80000001,
             # ]
 
-            # Config: Mode0, Loopback, Sys-Clk/4
+            # Config: Mode0, Loopback, Sys-Clk/6
             yield dut.loopback.eq(1)
             yield dut.clk_divider.eq(4)
             yield dut.mode.eq(SPI_SLOT_MODE_0)
@@ -91,7 +91,7 @@ class TestSPIMMAP(unittest.TestCase):
                 yield
             print(f"mosi_data : {(yield dut.miso):08x}")
 
-            # Config: Mode3, Loopback, Sys-Clk/4.
+            # Config: Mode3, Loopback, Sys-Clk/6.
             yield dut.loopback.eq(1)
             yield dut.clk_divider.eq(4)
             yield dut.mode.eq(SPI_SLOT_MODE_3)
@@ -109,7 +109,7 @@ class TestSPIMMAP(unittest.TestCase):
                 yield
             print(f"mosi_data : {(yield dut.miso):08x}")
 
-            # Config: Mode0, Loopback, Sys-Clk/8.
+            # Config: Mode0, Loopback, Sys-Clk/10.
             yield dut.loopback.eq(1)
             yield dut.clk_divider.eq(8)
             yield dut.mode.eq(SPI_SLOT_MODE_0)
@@ -127,7 +127,7 @@ class TestSPIMMAP(unittest.TestCase):
                 yield
             print(f"mosi_data : {(yield dut.miso):08x}")
 
-            # Config: Mode3, Loopback, Sys-Clk/8.
+            # Config: Mode3, Loopback, Sys-Clk/10.
             yield dut.loopback.eq(1)
             yield dut.clk_divider.eq(8)
             yield dut.mode.eq(SPI_SLOT_MODE_3)
@@ -330,6 +330,35 @@ class TestSPIMMAP(unittest.TestCase):
     def test_spi_mmap_8_msb_wait8(self):
         data = [(0, 0x12), (0, 0x34), (0, 0x56), (0, 0x78), (0, 0x9A), (0, 0xBC), (0, 0xDE), (0, 0xF0)]
         self.mmap_test(SPI_SLOT_LENGTH_8B, SPI_SLOT_BITORDER_MSB_FIRST, data, "mmap_8_msb_wait8.vcd", wait=8)
+
+    def test_spi_master_clk_divider(self):
+        # Check the SPI-Clk period documented in the slot control register: divider + 2 cycles.
+        for divider, period in [(2, 4), (3, 4), (4, 6), (8, 10), (16, 18)]:
+            with self.subTest(divider=divider):
+                pads  = Record([("clk", 1), ("cs_n", 4), ("mosi", 1), ("miso", 1)])
+                dut   = SPIMaster(pads=pads, data_width=32, sys_clk_freq=int(100e6))
+                edges = []
+
+                def generator():
+                    yield dut.clk_divider.eq(divider)
+                    yield dut.mode.eq(SPI_SLOT_MODE_0)
+                    yield dut.cs.eq(0b0001)
+                    yield dut.length.eq(8)
+                    yield dut.start.eq(1)
+                    yield
+                    yield dut.start.eq(0)
+                    clk_d = 0
+                    for cycle in range(500):
+                        clk = (yield pads.clk)
+                        if clk and not clk_d:
+                            edges.append(cycle)
+                        clk_d = clk
+                        yield
+
+                run_simulation(dut, generator())
+                self.assertEqual(len(edges), 8)
+                self.assertEqual({b - a for a, b in zip(edges, edges[1:])}, {period})
+
 
 if __name__ == "__main__":
     unittest.main()
