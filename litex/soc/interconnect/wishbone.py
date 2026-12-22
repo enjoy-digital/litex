@@ -11,6 +11,9 @@
 
 from math import log2
 
+from functools import reduce
+from operator import or_
+
 from migen import *
 from migen.genlib import roundrobin
 from migen.genlib.record import *
@@ -481,13 +484,38 @@ class Crossbar(LiteXModule):
         matches, busses = zip(*slaves)
         adr_width = max([m.adr_width for m in masters])
         access = [[Interface(data_width=data_width, adr_width=adr_width, addressing=addressing) for j in slaves] for i in masters]
+        # Timeouts: one per slave, after its arbitration (waiting for another master is not a timeout) and
+        # one per master for the accesses that are not decoded by any slave.
+        if timeout_cycles is not None:
+            self.timeout       = LiteXModule()
+            self.timeout.error = Signal()
+            errors             = []
+
+        def add_timeout(interface):
+            timeout = Timeout(interface, timeout_cycles)
+            self.timeout.submodules += timeout
+            errors.append(timeout.error)
+            return interface
+
+        def unmapped(adr):
+            return reduce(or_, [match(adr) for match in matches]) == 0
+
         # decode each master into its access row
         for row, master in zip(access, masters):
             row = list(zip(matches, row))
+            if timeout_cycles is not None:
+                row.append((unmapped, add_timeout(Interface(data_width=data_width, adr_width=adr_width, addressing=addressing))))
             self.submodules += Decoder(master, row, register)
         # arbitrate each access column onto its slave
         for column, bus in zip(zip(*access), busses):
+            if timeout_cycles is not None:
+                slave = bus
+                bus   = Interface(data_width=data_width, adr_width=adr_width, addressing=addressing)
+                self.comb += bus.connect(slave)
+                add_timeout(bus)
             self.submodules += Arbiter(column, bus, mode=arbiter)
+        if timeout_cycles is not None:
+            self.comb += self.timeout.error.eq(reduce(or_, errors))
 
 # Wishbone Data Width Converter --------------------------------------------------------------------
 
