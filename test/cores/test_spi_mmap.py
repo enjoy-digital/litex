@@ -239,6 +239,45 @@ class TestSPIMMAP(unittest.TestCase):
 
         run_simulation(dut, generator(dut), vcd_name=vcd_name)
 
+    def test_spi_mmap_unsupported_accesses(self):
+        # The TX region is write-only and the RX region read-only: the other accesses have to be
+        # terminated with an error, not left unanswered.
+        pads = Record([("clk", 1), ("cs_n", 4), ("mosi", 1), ("miso", 1)])
+        dut  = SPIMMAP(pads=pads, data_width=32, sys_clk_freq=int(100e6))
+
+        def access(bus, we):
+            yield bus.adr.eq(0)
+            yield bus.sel.eq(0b1111)
+            yield bus.we.eq(we)
+            yield bus.cyc.eq(1)
+            yield bus.stb.eq(1)
+            yield
+            cycles = 0
+            while not (yield bus.ack):
+                cycles += 1
+                self.assertLess(cycles, 16, "access not terminated")
+                yield
+            err = (yield bus.err)
+            yield bus.cyc.eq(0)
+            yield bus.stb.eq(0)
+            yield
+            return err
+
+        def generator():
+            # Enable Slot 0.
+            yield dut.ctrl.slot_control0.storage.eq(1)
+            yield dut.ctrl.tx_control.storage.eq(1)
+            yield dut.ctrl.rx_control.storage.eq(1)
+            yield
+            self.assertEqual((yield from access(dut.tx_mmap.bus, we=0)), 1)
+            self.assertEqual((yield from access(dut.rx_mmap.bus, we=1)), 1)
+            # The unsupported accesses don't generate any transfer...
+            self.assertEqual((yield dut.tx_fifo.level), 0)
+            # ... and don't prevent the next one.
+            self.assertEqual((yield from access(dut.tx_mmap.bus, we=1)), 0)
+
+        run_simulation(dut, generator())
+
     # 32 bit write to 32bit slot
     def test_spi_mmap_32_lsb(self):
         data = [(0, 0x12345678), (0, 0x9ABCDEF0)]
