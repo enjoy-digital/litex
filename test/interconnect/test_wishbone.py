@@ -4,6 +4,7 @@
 # Copyright (c) 2019 Florent Kermarrec <florent@enjoy-digital.fr>
 # SPDX-License-Identifier: BSD-2-Clause
 
+import random
 import unittest
 
 from migen import *
@@ -11,6 +12,7 @@ from migen import *
 from litex.gen import *
 
 from litex.soc.interconnect import csr_bus, wishbone
+from litex.soc.interconnect.csr import CSRStorage
 
 from litex.soc.integration.soc import SoCRegion
 
@@ -846,3 +848,69 @@ class TestWishboneInterconnectShared(unittest.TestCase):
             self.assertEqual((yield dut.shared.timeout.error), 1)
 
         run_simulation(dut, gen())
+
+class TestWishbone2CSRWide(unittest.TestCase):
+    # Wishbone accesses wider than the CSR alignment have to reach all the selected CSRs.
+    def wide_test(self, data_width, csr_data_width, addressing, register):
+        n    = data_width//32
+        mask = 2**csr_data_width - 1
+
+        class Registers(LiteXModule):
+            def __init__(self):
+                self.regs = [CSRStorage(csr_data_width, reset=0x11*(i + 1), name=f"r{i}") for i in range(2*n)]
+
+            def get_csrs(self):
+                return self.regs
+
+        class DUT(LiteXModule):
+            def __init__(self):
+                self.wb        = wishbone.Interface(data_width=data_width, address_width=32, addressing=addressing)
+                self.csr       = csr_bus.Interface(data_width=csr_data_width, alignment=32)
+                self.bridge    = wishbone.Wishbone2CSR(self.wb, self.csr, register=register)
+                self.registers = Registers()
+                self.banks     = csr_bus.CSRBankArray(self, lambda name, memory: 0, data_width=csr_data_width)
+                self.con       = csr_bus.Interconnect(self.csr, self.banks.get_buses())
+
+        dut       = DUT()
+        adr_shift = {"word": 0, "byte": log2_int(data_width//8)}[addressing]
+        reference = [0x11*(i + 1) for i in range(2*n)]
+        writes    = []
+
+        def generator():
+            prng = random.Random(42)
+            for sel_words in [2**n - 1, *[2**i for i in range(n)], *[prng.randrange(2**n) for _ in range(4)]]:
+                for adr in range(2):
+                    sel  = sum(0xf << 4*i for i in range(n) if sel_words & (1 << i))
+                    data = [prng.randrange(mask + 1) for _ in range(n)]
+                    expected = 0
+                    for i in range(n):
+                        if sel_words & (1 << i):
+                            reference[n*adr + i] = data[i]
+                            expected += 1
+                    writes.clear()
+                    yield from dut.wb.write(adr << adr_shift, sum(d << 32*i for i, d in enumerate(data)), sel)
+                    yield
+                    for i, reg in enumerate(dut.registers.regs):
+                        self.assertEqual((yield reg.storage), reference[i])
+                    self.assertEqual(len(writes), expected)
+                    yield dut.wb.sel.eq(2**(data_width//8) - 1)
+                    value = (yield from dut.wb.read(adr << adr_shift))
+                    self.assertEqual([(value >> 32*i) & mask for i in range(n)], reference[n*adr:n*(adr + 1)])
+
+        @passive
+        def monitor():
+            while True:
+                if (yield dut.csr.we):
+                    writes.append((yield dut.csr.adr))
+                yield
+
+        run_simulation(dut, [generator(), monitor()])
+
+    def test_wide_accesses(self):
+        for data_width in [32, 64, 128]:
+            for csr_data_width in [8, 32]:
+                for addressing in ["word", "byte"]:
+                    for register in [False, True]:
+                        with self.subTest(data_width=data_width, csr_data_width=csr_data_width,
+                            addressing=addressing, register=register):
+                            self.wide_test(data_width, csr_data_width, addressing, register)
