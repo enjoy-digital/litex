@@ -546,14 +546,74 @@ class AXILiteUpConverter(LiteXModule):
         master_align = log2_int(master.data_width//8)
         slave_align  = log2_int(slave.data_width//8)
 
-        wr_word   = Signal(log2_int(ratio))
-        rd_word   = Signal(log2_int(ratio))
-        wr_word_r = Signal(log2_int(ratio))
-        rd_word_r = Signal(log2_int(ratio))
+        lane_bits = log2_int(ratio)
+        wr_word   = Signal(lane_bits)
+        rd_word   = Signal(lane_bits)
 
         # # #
 
-        self.comb += master.connect(slave, omit={"addr", "strb", "data"})
+        # Lanes of the accepted commands waiting for their write data/read response: the address
+        # channels can already present the next command.
+        self.wr_lanes = wr_lanes = stream.SyncFIFO([("lane", lane_bits)], 16)
+        self.rd_lanes = rd_lanes = stream.SyncFIFO([("lane", lane_bits)], 16)
+
+        aw_lane = master.aw.addr[master_align:slave_align]
+        ar_lane = master.ar.addr[master_align:slave_align]
+
+        self.comb += master.connect(slave, omit={"addr", "strb", "data", "valid", "ready"})
+
+        # Write Command/Data.
+        # Data completed before its command is accepted: hold the next ones, their lane is not known.
+        aw_done = Signal()
+        w_done  = Signal()
+        w_ahead = Signal()
+        w_ready = Signal()
+        self.comb += [
+            slave.aw.valid.eq(master.aw.valid & wr_lanes.sink.ready),
+            master.aw.ready.eq(slave.aw.ready & wr_lanes.sink.ready),
+            aw_done.eq(master.aw.valid & master.aw.ready),
+
+            w_ready.eq(wr_lanes.source.valid | (slave.aw.valid & ~w_ahead)),
+            slave.w.valid.eq(master.w.valid & w_ready),
+            master.w.ready.eq(slave.w.ready & w_ready),
+            w_done.eq(master.w.valid & master.w.ready),
+
+            wr_word.eq(Mux(wr_lanes.source.valid, wr_lanes.source.lane, aw_lane)),
+            wr_lanes.sink.lane.eq(aw_lane),
+            wr_lanes.sink.valid.eq(aw_done & ~w_ahead & (wr_lanes.source.valid | ~w_done)),
+            wr_lanes.source.ready.eq(w_done),
+        ]
+        self.sync += [
+            If(aw_done,
+                w_ahead.eq(0)
+            ).Elif(w_done & ~wr_lanes.source.valid,
+                w_ahead.eq(1)
+            )
+        ]
+
+        # Write Response.
+        self.comb += [
+            master.b.valid.eq(slave.b.valid),
+            slave.b.ready.eq(master.b.ready),
+        ]
+
+        # Read Command/Response (a response can come in the same cycle as its command).
+        ar_done = Signal()
+        r_done  = Signal()
+        self.comb += [
+            slave.ar.valid.eq(master.ar.valid & rd_lanes.sink.ready),
+            master.ar.ready.eq(slave.ar.ready & rd_lanes.sink.ready),
+            ar_done.eq(master.ar.valid & master.ar.ready),
+
+            master.r.valid.eq(slave.r.valid),
+            slave.r.ready.eq(master.r.ready),
+            r_done.eq(master.r.valid & master.r.ready),
+
+            rd_word.eq(Mux(rd_lanes.source.valid, rd_lanes.source.lane, ar_lane)),
+            rd_lanes.sink.lane.eq(ar_lane),
+            rd_lanes.sink.valid.eq(ar_done & (rd_lanes.source.valid | ~r_done)),
+            rd_lanes.source.ready.eq(r_done),
+        ]
 
         # Address
         self.comb += [
@@ -575,20 +635,6 @@ class AXILiteUpConverter(LiteXModule):
             rd_cases[i] = [
                 master.r.data.eq(slave.r.data[data_from:data_to]),
             ]
-
-        # Switch current word based on the last valid master address.
-        self.sync += If(master.aw.valid, wr_word_r.eq(wr_word))
-        self.sync += If(master.ar.valid, rd_word_r.eq(rd_word))
-        self.comb += [
-            Case(master.aw.valid, {
-                0: wr_word.eq(wr_word_r),
-                1: wr_word.eq(master.aw.addr[master_align:slave_align]),
-            }),
-            Case(master.ar.valid, {
-                0: rd_word.eq(rd_word_r),
-                1: rd_word.eq(master.ar.addr[master_align:slave_align]),
-            }),
-        ]
 
         self.comb += Case(wr_word, wr_cases)
         self.comb += Case(rd_word, rd_cases)
