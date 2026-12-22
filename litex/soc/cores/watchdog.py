@@ -69,7 +69,8 @@ class Watchdog(LiteXModule):
 
         self.sync += [
             If(self.feed, 
-                remaining.status.eq(cycles.storage)
+                remaining.status.eq(cycles.storage),
+                self.execute.eq(0),
             ).Elif(self.enable,
                 If(remaining.status != 0,
                     remaining.status.eq(remaining.status - 1)
@@ -82,5 +83,6 @@ class Watchdog(LiteXModule):
 
         if isinstance(crg_rst, Signal):
             self.reset_timer = WaitTimer(reset_delay)
-            self.comb += self.reset_timer.wait.eq(self.enable & self.execute & self.reset_mode)
-            self.comb += If(self.reset_timer.done, crg_rst.eq(1))
+            self.comb += self.reset_timer.wait.eq(self.enable & self.execute & self.reset_mode & ~self.feed)
+            # With reset_delay=0, the timer is always done: also check that the reset is requested.
+            self.comb += If(self.reset_timer.wait & self.reset_timer.done, crg_rst.eq(1))
