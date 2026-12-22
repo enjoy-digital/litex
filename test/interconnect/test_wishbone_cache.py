@@ -299,3 +299,23 @@ def test_wide_master_refill_and_narrow_slave_fallback(width, reverse):
 
         run_simulation(dut, generator())
     assert first_reads[1] == first_reads[0] - int(width >= 64)
+
+
+@pytest.mark.parametrize("bursting", [False, True])
+@pytest.mark.parametrize("refill_bypass", [False, True])
+@pytest.mark.parametrize("width", [32, 128])
+def test_no_hit_on_tag_0_after_power_up(width, refill_bypass, bursting):
+    # The first accesses to the lines with tag 0 have to come from the memory, not from the cache.
+    dut = CacheDUT(width=width, bursting=bursting, refill_bypass=refill_bypass)
+
+    def generator():
+        values, _ = yield from transfer(dut.master, read_beats(range(8)))
+        assert values == [initial_word(address) for address in range(8)]
+        # Partial write to a line never accessed, then evict it and read it back.
+        yield from transfer(dut.master, [(16, 0x000000aa, 0b0001, wishbone.CTI_BURST_NONE)])
+        yield from transfer(dut.master, read_beats([16 + 64]))
+        values, _ = yield from transfer(dut.master, read_beats(range(16, 20)))
+        assert values[0]  == (initial_word(16) & 0xffffff00) | 0xaa
+        assert values[1:] == [initial_word(address) for address in range(17, 20)]
+
+    run_simulation(dut, generator())
