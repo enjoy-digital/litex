@@ -9,6 +9,9 @@
 
 from math import log2
 
+from functools import reduce
+from operator import or_
+
 from migen import *
 from migen.genlib import roundrobin
 
@@ -1873,10 +1876,35 @@ class AXICrossbar(LiteXModule):
         matches, busses = zip(*slaves)
         access_m_s = [[AXIInterface(data_width=data_width, address_width=adr_width, id_width=id_width) for j in slaves] for i in masters]  # a[master][slave]
         access_s_m = list(zip(*access_m_s))  # a[slave][master]
+        # Timeouts: one per slave, after its arbitration (waiting for another master is not a timeout) and
+        # one per master for the accesses that are not decoded by any slave.
+        if timeout_cycles is not None:
+            self.timeout       = LiteXModule()
+            self.timeout.error = Signal()
+            errors             = []
+
+        def add_timeout(interface):
+            timeout = AXITimeout(interface, timeout_cycles)
+            self.timeout.submodules += timeout
+            errors.append(timeout.error)
+            return interface
+
+        def unmapped(adr):
+            return reduce(or_, [match(adr) for match in matches]) == 0
+
         # Decode each master into its access row.
         for slaves, master in zip(access_m_s, masters):
             slaves = list(zip(matches, slaves))
+            if timeout_cycles is not None:
+                slaves.append((unmapped, add_timeout(AXIInterface(data_width=data_width, address_width=adr_width, id_width=id_width))))
             self.submodules += AXIDecoder(master, slaves, register)
         # Arbitrate each access column onto its slave.
         for masters, bus in zip(access_s_m, busses):
+            if timeout_cycles is not None:
+                slave = bus
+                bus   = AXIInterface(data_width=data_width, address_width=adr_width, id_width=id_width)
+                self.comb += bus.connect(slave)
+                add_timeout(bus)
             self.submodules += AXIArbiter(masters, bus)
+        if timeout_cycles is not None:
+            self.comb += self.timeout.error.eq(reduce(or_, errors))
