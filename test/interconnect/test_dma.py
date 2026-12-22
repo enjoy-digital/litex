@@ -493,6 +493,48 @@ class TestDMAControl(unittest.TestCase):
 
                             run_simulation(dut, gen())
 
+    def test_bus_errors_do_not_stall(self):
+        # A slave can respond with err only (without ack).
+        words = 8
+        for kind in [WishboneDMAReader, WishboneDMAWriter]:
+            for errors in [[], [3], [words - 1], range(words)]:
+                with self.subTest(kind=kind.__name__, errors=list(errors)):
+                    bus = wishbone.Interface(data_width=32)
+                    dut = kind(bus, with_csr=True)
+                    accesses = []
+
+                    @passive
+                    def slave():
+                        while True:
+                            yield bus.ack.eq(0)
+                            yield bus.err.eq(0)
+                            yield
+                            if (yield bus.cyc) and (yield bus.stb):
+                                adr = (yield bus.adr)
+                                accesses.append(adr)
+                                yield (bus.err if adr in errors else bus.ack).eq(1)
+                                yield
+
+                    def gen():
+                        yield dut._length.storage.eq(4*words)
+                        yield dut._enable.storage.eq(1)
+                        if kind is WishboneDMAReader:
+                            yield dut.source.ready.eq(1)
+                        else:
+                            yield dut.sink.valid.eq(1)
+                        for _ in range(100):
+                            yield
+                        self.assertEqual(accesses, list(range(words)))
+                        self.assertEqual((yield dut._done.status), 1)
+                        self.assertEqual((yield dut._error.status), int(len(errors) != 0))
+                        # Cleared when disabled.
+                        yield dut._enable.storage.eq(0)
+                        for _ in range(3):
+                            yield
+                        self.assertEqual((yield dut._error.status), 0)
+
+                    run_simulation(dut, [gen(), slave()])
+
 
 if __name__ == "__main__":
     unittest.main()

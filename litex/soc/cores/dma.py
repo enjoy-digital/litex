@@ -103,7 +103,8 @@ class WishboneDMAReader(LiteXModule):
             bus.adr.eq(sink.address),
             fifo.sink.last.eq(sink.last),
             fifo.sink.data.eq(format_bytes(bus.dat_r, endianness, with_byteswap)),
-            If(bus.stb & bus.ack,
+            # Also complete the access on a bus error, not to stall the DMA forever.
+            If(bus.stb & (bus.ack | bus.err),
                 sink.ready.eq(1),
                 fifo.sink.valid.eq(1),
             ),
@@ -130,6 +131,8 @@ class WishboneDMAReader(LiteXModule):
         Base and length must be aligned to bus words and remain stable while enabled. Empty
         transfers complete without bus activity, including in loop mode. Misaligned transfers
         complete with ``error`` asserted; disable the controller before starting a new transfer.
+        A bus error (``err``) also asserts ``error``: the transfer continues up to its end, with
+        invalid data for the failed access.
         """
         self.base   = Signal(64, reset=default_base)
         self.length = Signal(32, reset=default_length)
@@ -150,6 +153,15 @@ class WishboneDMAReader(LiteXModule):
         unaligned = (self.base[:shift] != 0) | (self.length[:shift] != 0) if shift else 0
 
         self.comb += self.offset.eq(offset)
+
+        # Errors: misaligned transfer or bus error during the transfer (latched until disabled).
+        align_error = Signal()
+        bus_error   = Signal()
+        self.sync += [
+            If(self.bus.cyc & self.bus.stb & self.bus.err, bus_error.eq(1)),
+            If(~self.enable, bus_error.eq(0)),
+        ]
+        self.comb += self.error.eq(align_error | bus_error)
 
         self.fsm = fsm = ResetInserter()(FSM(reset_state="IDLE"))
         self.comb += fsm.reset.eq(~self.enable)
@@ -179,7 +191,7 @@ class WishboneDMAReader(LiteXModule):
             )
         )
         fsm.act("DONE", self.done.eq(1))
-        fsm.act("ERROR", self.done.eq(1), self.error.eq(1))
+        fsm.act("ERROR", self.done.eq(1), align_error.eq(1))
 
     def add_csr(self, default_base=0, default_length=0, default_enable=0, default_loop=0):
         if not hasattr(self, "base"):
@@ -190,7 +202,7 @@ class WishboneDMAReader(LiteXModule):
         self._done   = CSRStatus(1,                         description="DMA Reader transfer done.")
         self._loop   = CSRStorage(reset=default_loop,       description="DMA Reader loop enable.")
         self._offset = CSRStatus(32,                        description="DMA Reader current transfer offset.")
-        self._error  = CSRStatus(1, description="DMA Reader rejected a non-word-aligned base or length. Cleared when disabled.")
+        self._error  = CSRStatus(1, description="DMA Reader rejected a non-word-aligned base or length, or got a bus error. Cleared when disabled.")
 
         # # #
 
@@ -260,7 +272,8 @@ class WishboneDMAWriter(LiteXModule):
             bus.sel.eq(be),
             bus.adr.eq(sink.address),
             bus.dat_w.eq(format_bytes(sink.data, endianness, with_byteswap)),
-            sink.ready.eq(bus.ack),
+            # Also complete the access on a bus error, not to stall the DMA forever.
+            sink.ready.eq(bus.ack | bus.err),
         ]
 
         # Optional Wishbone burst support.
@@ -309,6 +322,15 @@ class WishboneDMAWriter(LiteXModule):
         if self.with_be:
             self.comb += self._sink.be.eq(self.sink.be)
 
+        # Errors: misaligned transfer or bus error during the transfer (latched until disabled).
+        align_error = Signal()
+        bus_error   = Signal()
+        self.sync += [
+            If(self.bus.cyc & self.bus.stb & self.bus.err, bus_error.eq(1)),
+            If(~self.enable, bus_error.eq(0)),
+        ]
+        self.comb += self.error.eq(align_error | bus_error)
+
         self.fsm = fsm = ResetInserter()(FSM(reset_state="IDLE"))
         self.comb += fsm.reset.eq(~self.enable)
         fsm.act("IDLE",
@@ -340,7 +362,7 @@ class WishboneDMAWriter(LiteXModule):
             )
         )
         fsm.act("DONE", self.done.eq(1))
-        fsm.act("ERROR", self.done.eq(1), self.error.eq(1))
+        fsm.act("ERROR", self.done.eq(1), align_error.eq(1))
 
     def add_csr(self, default_base=0, default_length=0, default_enable=0, default_loop=0):
         if not hasattr(self, "base"):
@@ -351,7 +373,7 @@ class WishboneDMAWriter(LiteXModule):
         self._done   = CSRStatus(1,                         description="DMA Writer transfer done.")
         self._loop   = CSRStorage(reset=default_loop,       description="DMA Writer loop enable.")
         self._offset = CSRStatus(32,                        description="DMA Writer current transfer offset.")
-        self._error  = CSRStatus(1, description="DMA Writer rejected a non-word-aligned base or length. Cleared when disabled.")
+        self._error  = CSRStatus(1, description="DMA Writer rejected a non-word-aligned base or length, or got a bus error. Cleared when disabled.")
 
         # # #
 
