@@ -8,7 +8,7 @@ import unittest
 
 from migen import *
 
-from litex.soc.cores.esc import ESCDShot, D150Timings
+from litex.soc.cores.esc import ESCDShot, D150Timings, D300Timings, D600Timings
 
 
 # DShot frame math (per the reference in the core docstring): the 16-bit frame sent on the wire
@@ -61,7 +61,7 @@ class TestESCDShot(unittest.TestCase):
     # Pick a tiny sys_clk_freq so the simulated frame fits in a few hundred cycles. The ratios
     # (T1H/T0H/period) are the thing being tested; the absolute cycle count doesn't matter as
     # long as it's big enough to decode unambiguously.
-    SYS_CLK_FREQ = 2e-6  # int(t1h * sys_clk_freq) = 10 cycles for D150 T1H.
+    SYS_CLK_FREQ = 2e6  # int(t1h * sys_clk_freq) = 10 cycles for D150 T1H.
 
     @classmethod
     def setUpClass(cls):
@@ -109,6 +109,15 @@ class TestESCDShot(unittest.TestCase):
         samples = self._sample_frame(frame)
         bits    = decode_one_frame_after_gap(samples, self.t1h_cycles, self.t0h_cycles, self.period_cyc)
         self.assertEqual(bits[:16], frame_to_bits(frame))
+
+    def test_timings(self):
+        # Check the bit timings (in seconds) against the DShot specification.
+        for timings, bitrate in [(D150Timings, 150e3), (D300Timings, 300e3), (D600Timings, 600e3)]:
+            t = timings()
+            t.compute()
+            self.assertAlmostEqual(t.period*bitrate, 1.0,   delta=0.01)
+            self.assertAlmostEqual(t.t1h/t.period,   0.75,  delta=0.01)
+            self.assertAlmostEqual(t.t0h/t.period,   0.375, delta=0.01)
 
 
 if __name__ == "__main__":
