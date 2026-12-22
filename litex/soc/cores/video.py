@@ -524,6 +524,10 @@ class CSIInterpreter(LiteXModule):
         cur_dirty    = Signal()  # True if any digit has been pushed into cur_param
         csi_final    = Signal(8)
 
+        # Next value of `cur_param` when a digit is received (before saturation).
+        next_param = Signal(12)
+        self.comb += next_param.eq(cur_param * 10 + sink.data[:4])
+
         def param_or_default(idx, default):
             # Returns the parsed param if present, else `default`.
             # `params_count > idx` tells us param `idx` was set.
@@ -558,7 +562,7 @@ class CSIInterpreter(LiteXModule):
                 # ASCII digit: accumulate into cur_param (decimal).
                 If((sink.data >= ord("0")) & (sink.data <= ord("9")),
                     sink.ready.eq(1),
-                    NextValue(cur_param, cur_param * 10 + (sink.data - ord("0"))),
+                    NextValue(cur_param, Mux(next_param > 255, 255, next_param)), # Saturate.
                     NextValue(cur_dirty, 1),
                 # Separator: push current accumulator if any digits were seen
                 # (an empty slot keeps the default via param_or_default).
@@ -595,8 +599,9 @@ class CSIInterpreter(LiteXModule):
         needs_ack = Signal()
         self.comb += [
             self.move_count.eq(param_or_default(0, 1)),
-            self.set_row.eq(param_or_default(0, 1) - 1),
-            self.set_col.eq(param_or_default(1, 1) - 1),
+            # 1-indexed in ANSI, with 0 equivalent to 1.
+            If(param_or_default(0, 1) != 0, self.set_row.eq(param_or_default(0, 1) - 1)),
+            If(param_or_default(1, 1) != 0, self.set_col.eq(param_or_default(1, 1) - 1)),
         ]
         fsm.act("DECODE-CSI",
             # SGR: ESC[<n>m — colour set.  N=0 or missing → default (0).
@@ -653,14 +658,15 @@ class VideoTerminal(LiteXModule):
     # When the caller opts into `with_extended_csi=True` but does not supply
     # a palette, this 8-entry ANSI-ish table is used.  Index 0 stays at the
     # historical white so non-coloured text still looks unchanged.
+    # Palette entries are 0xBBGGRR (red in the low byte).
     default_extended_palette = [
         0xffffff,  # 0 default (white)
-        0xe01b24,  # 1 red       — ESC[91m
+        0x241be0,  # 1 red       — ESC[91m
         0x89e234,  # 2 green     — ESC[92m
-        0xf6d32d,  # 3 yellow    — ESC[93m
-        0x1c71d8,  # 4 blue      — ESC[94m
-        0x9141ac,  # 5 magenta   — ESC[95m
-        0x2aa198,  # 6 cyan      — ESC[96m
+        0x2dd3f6,  # 3 yellow    — ESC[93m
+        0xd8711c,  # 4 blue      — ESC[94m
+        0xac4191,  # 5 magenta   — ESC[95m
+        0x98a12a,  # 6 cyan      — ESC[96m
         0xffffff,  # 7 bright    — ESC[97m
     ]
 
@@ -683,7 +689,7 @@ class VideoTerminal(LiteXModule):
         if visible_cols is None:
             visible_cols = 80
 
-        # Palette: index → 24-bit RGB.  Defaults differ based on whether the
+        # Palette: index → 0xBBGGRR.  Defaults differ based on whether the
         # extended CSI interpreter is in use (which can address up to 8
         # palette entries); both defaults keep index 0 at the historical
         # white so existing hardware renders the same as before.
@@ -835,8 +841,17 @@ class VideoTerminal(LiteXModule):
                 If(csi_cmd_pending & ~uart_sink.valid,
                     self.csi_interpreter.cmd_ack.eq(1),
                     If(self.csi_interpreter.set_xy,
-                        NextValue(x_term, self.csi_interpreter.set_col),
-                        NextValue(y_term, self.csi_interpreter.set_row),
+                        # Clamp to the last visible column/line.
+                        If(self.csi_interpreter.set_col >= visible_cols,
+                            NextValue(x_term, visible_cols - 1)
+                        ).Else(
+                            NextValue(x_term, self.csi_interpreter.set_col)
+                        ),
+                        If(self.csi_interpreter.set_row >= term_lines,
+                            NextValue(y_term, term_lines - 1)
+                        ).Else(
+                            NextValue(y_term, self.csi_interpreter.set_row)
+                        ),
                     ),
                     If(self.csi_interpreter.clear_line,
                         NextState("CLEAR-X")

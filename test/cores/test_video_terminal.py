@@ -76,6 +76,9 @@ class _Harness(Module):
         self.term_colums     = terminal.term_colums
         self.term_lines      = terminal.term_lines
         self.y_term_rollover = terminal.y_term_rollover
+        self.x_term          = Signal(7)
+        self.y_term          = Signal(8)
+        self.comb += Cat(self.x_term, self.y_term).eq(next(port for port in terminal.term_mem.ports if port.we is not None).adr)
         self.csi_enabled     = with_csi_interpreter
         self.fifo_valid      = terminal.uart_fifo.source.valid
 
@@ -492,10 +495,10 @@ class _PixelHarness(Module):
     source endpoint.
     """
 
-    def __init__(self, hres=40, vres=32, palette=None, font=None):
+    def __init__(self, hres=40, vres=32, palette=None, font=None, with_extended_csi=False):
         if font is None:
             font = _blank_font()
-        kwargs = dict(hres=hres, vres=vres, font=font)
+        kwargs = dict(hres=hres, vres=vres, font=font, with_extended_csi=with_extended_csi)
         if palette is not None:
             kwargs["palette"] = palette
         self.submodules.terminal = terminal = VideoTerminal(**kwargs)
@@ -591,6 +594,49 @@ class TestPalette(unittest.TestCase):
                 "default colour should resolve to palette[0]")
 
         _run(dut, gen(dut))
+
+    def test_extended_palette_colors(self):
+        font = self._build_font_with_solid_char(ord("A"), 0)
+        for code, rgb_ref in [(91, (0xe0, 0x1b, 0x24)), (94, (0x1c, 0x71, 0xd8))]: # Red, Blue.
+            with self.subTest(code=code):
+                dut = _PixelHarness(hres=40, vres=32, font=font, with_extended_csi=True)
+
+                def gen(dut):
+                    for _ in range(40 * 32 // 8 + 64):
+                        yield
+                    yield from _uart_send(dut, f"\x1b[{code}mA")
+                    for _ in range(64):
+                        yield
+                    rgb = yield from _sample_pixel(dut, hcount=0, vcount=0, hres=40, vres=32)
+                    self.assertEqual(rgb, rgb_ref)
+
+                _run(dut, gen(dut))
+
+
+class TestExtendedCursorPosition(unittest.TestCase):
+    """ESC[<row>;<col>H stays on the screen."""
+
+    def test_cursor_position_is_clamped(self):
+        # hres=80 / vres=64: 4 lines of 80 visible columns.
+        for sequence, col, row in [
+            ("\x1b[2;3H",      2,  1),
+            ("\x1b[0;0H",      0,  0),
+            ("\x1b[5;1H",      0,  3),
+            ("\x1b[999;1H",    0,  3),
+            ("\x1b[1;999H",    79, 0),
+            ("\x1b[256;256H",  79, 3),
+        ]:
+            with self.subTest(sequence=sequence):
+                dut = _Harness(hres=80, vres=64, with_extended_csi=True)
+
+                def gen(dut):
+                    yield from _wait_uart_idle(dut)
+                    yield from _uart_send(dut, sequence)
+                    yield from _wait_uart_idle(dut)
+                    self.assertEqual((yield dut.x_term), col)
+                    self.assertEqual((yield dut.y_term), row)
+
+                _run(dut, gen(dut))
 
 
 if __name__ == "__main__":
