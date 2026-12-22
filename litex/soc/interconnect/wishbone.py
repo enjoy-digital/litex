@@ -1012,7 +1012,8 @@ class Cache(LiteXModule):
 
         # Tag memory.
         # -----------
-        tag_layout = [("tag", tagbits), ("dirty", 1)]
+        # A line is only valid once refilled: without it, the lines would hit on tag 0 after power-up.
+        tag_layout = [("tag", tagbits), ("dirty", 1), ("valid", 1)]
         tag_mem    = Memory(layout_len(tag_layout), 2**linebits)
         tag_port   = tag_mem.get_port(write_capable=True)
         self.specials += tag_mem, tag_port
@@ -1025,7 +1026,8 @@ class Cache(LiteXModule):
 
         self.comb += [
             tag_port.adr.eq(adr_line),
-            tag_di.tag.eq(adr_tag)
+            tag_di.tag.eq(adr_tag),
+            tag_di.valid.eq(1),
         ]
         if word is not None:
             self.comb += slave.adr.eq(Cat(word, adr_line, tag_do.tag))
@@ -1081,7 +1083,7 @@ class Cache(LiteXModule):
         )
         fsm.act("TEST_HIT",
             word_clr.eq(1),
-            If(tag_do.tag == adr_tag,
+            If(tag_do.valid & (tag_do.tag == adr_tag),
                 master.ack.eq(1),
                 If(master.we,
                     tag_di.dirty.eq(1),
