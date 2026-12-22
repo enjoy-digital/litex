@@ -2647,6 +2647,8 @@ class LiteXSoC(SoC):
         ntxslots                = 2, txslots_write_only = False,
         full_memory_we          = False,
         with_timestamp          = False,
+        with_ptp                = False,
+        ptp_name                = "ethptp",
         with_timing_constraints = True,
         local_ip                = None,
         remote_ip               = None,
@@ -2654,6 +2656,11 @@ class LiteXSoC(SoC):
         if phy is None:
             self.logger.error("Ethernet requires {}.".format(
                 colorer("phy", color="red")))
+            raise SoCError()
+        if with_timestamp and with_ptp:
+            self.logger.error("Ethernet {} and {} are mutually exclusive.".format(
+                colorer("with_timestamp", color="red"),
+                colorer("with_ptp",       color="red")))
             raise SoCError()
         if with_timestamp and not hasattr(self, "timer0"):
             self.logger.error("Ethernet timestamping requires {}.".format(
@@ -2677,6 +2684,15 @@ class LiteXSoC(SoC):
         self.check_if_exists(name)
         if with_timestamp:
             self.timer0.add_uptime()
+        timestamp = None if not with_timestamp else self.timer0.uptime_cycles
+        if with_ptp:
+            # PTP Hardware Clock, for a software PTP stack: set/adjusted through CSRs, it
+            # timestamps the frames when they enter/leave their slot.
+            from liteeth.core.ptp.clock import LiteEthPTPClock
+            self.check_if_exists(ptp_name)
+            ethptp = LiteEthPTPClock(self.sys_clk_freq)
+            self.add_module(name=ptp_name, module=ethptp)
+            timestamp = ethptp.time
         ethmac = LiteEthMAC(
             phy               = phy,
             dw                = {8: 32, 32: 32, 64: 64}[data_width],
@@ -2684,7 +2700,7 @@ class LiteXSoC(SoC):
             endianness        = self.cpu.endianness,
             nrxslots          = nrxslots, rxslots_read_only  = rxslots_read_only,
             ntxslots          = ntxslots, txslots_write_only = txslots_write_only,
-            timestamp         = None if not with_timestamp else self.timer0.uptime_cycles,
+            timestamp         = timestamp,
             full_memory_we    = full_memory_we,
             with_preamble_crc = not software_debug,
             with_sys_datapath = with_sys_datapath)
