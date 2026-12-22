@@ -10,6 +10,8 @@
 # SPDX-License-Identifier: BSD-2-Clause
 
 from migen import *
+from migen.genlib.cdc import MultiReg
+
 from litex.gen import *
 from litex.soc.interconnect import wishbone
 from litex.soc.interconnect.csr_eventmanager import *
@@ -45,7 +47,8 @@ class I2CMasterMachine(LiteXModule):
     def __init__(self, clock_width):
         self.scl_o = Signal(reset=1)
         self.sda_o = Signal(reset=1)
-        self.sda_i = Signal()
+        self.scl_i = Signal(reset=1)
+        self.sda_i = Signal(reset=1)
 
         self.cg    = CEInserter()(I2CClockGen(clock_width))
         self.idle  = Signal()
@@ -181,12 +184,16 @@ class I2CMasterMachine(LiteXModule):
             NextState("IDLE")
         )
 
+        # SCL released but still low: rising or stretched by the slave, wait for it to be high.
+        stretch = Signal()
+        self.comb += stretch.eq(self.scl_o & ~self.scl_i & ~fsm.ongoing("IDLE"))
+
         run = Signal()
         self.comb += [
             run.eq(self.start | self.stop | self.write | self.read),
             self.idle.eq(~run & fsm.ongoing("IDLE")),
-            self.cg.ce.eq(~self.idle),
-            fsm.ce.eq(run | self.cg.clk2x),
+            self.cg.ce.eq(~self.idle & ~stretch),
+            fsm.ce.eq(run | (self.cg.clk2x & ~stretch)),
         ]
 
 # Registers:
@@ -257,10 +264,16 @@ class I2CMaster(LiteXModule):
         self.sda_t = TSTriple()
         self.sda_tristate = self.sda_t.get_tristate(pads.sda)
 
-        self.scl_i_n = Signal() # previous scl_t.i
+        # Resynchronize SCL/SDA inputs.
+        self.specials += [
+            MultiReg(self.scl_t.i, i2c.scl_i, reset=1),
+            MultiReg(self.sda_t.i, i2c.sda_i, reset=1),
+        ]
+
+        self.scl_i_n = Signal() # previous i2c.scl_i
         self.sda_oe_n = Signal() # previous sda_t.oe
         self.sync += [
-            self.scl_i_n.eq(self.scl_t.i),
+            self.scl_i_n.eq(i2c.scl_i),
             self.sda_oe_n.eq(self.sda_t.oe),
         ]
 
@@ -271,7 +284,6 @@ class I2CMaster(LiteXModule):
                 self.sda_t.oe.eq(~i2c.sda_o),
             ),
             self.sda_t.o.eq(0),
-            i2c.sda_i.eq(self.sda_t.i),
         ]
 
         # Event Manager.
