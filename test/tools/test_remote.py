@@ -15,7 +15,7 @@ from unittest import mock
 from litex.tools.litex_server import RemoteServer, _read_merger
 from litex.tools.remote.comm_pcie import CommPCIe
 from litex.tools.remote.comm_uart import CommUART, UARTBONE_PORT_POLL
-from litex.tools.remote.comm_uart import CMD_READ_BURST_INCR
+from litex.tools.remote.comm_uart import CMD_READ_BURST_INCR, CMD_READ_BURST_FIXED
 from litex.tools.remote.comm_uart import CMD_WRITE_BURST_INCR, CMD_WRITE_BURST_FIXED
 from litex.tools.remote.etherbone import Packet
 from litex.tools.remote.etherbone import EtherboneIPC
@@ -334,6 +334,30 @@ class TestCommUART(unittest.TestCase):
             bytes([CMD_READ_BURST_INCR, 3]),
             (0x3000//4).to_bytes(4, byteorder="big"),
         ])
+
+    def test_read_splits_slow_baudrate_bursts(self):
+        # The gateware drops a command 100ms after its first byte, response included.
+        for burst, cmd in [("incr", CMD_READ_BURST_INCR), ("fixed", CMD_READ_BURST_FIXED)]:
+            with self.subTest(burst=burst):
+                datas      = list(range(45))
+                comm, port = self._comm_uart(baudrate=9600, read_data=_uart_payload(datas))
+
+                self.assertEqual(comm.max_read_burst_length, 20)
+                self.assertEqual(comm.read(0x3000, length=len(datas), burst=burst), datas)
+                self.assertEqual(port.read_calls, [4*20, 4*20, 4*5])
+                offsets = [0, 20, 40] if burst == "incr" else [0, 0, 0]
+                self.assertEqual(port.writes[0::2], [bytes([cmd, n]) for n in [20, 20, 5]])
+                self.assertEqual([int.from_bytes(w, "big") for w in port.writes[1::2]],
+                    [0x3000//4 + offset for offset in offsets])
+
+    def test_read_burst_fits_gateware_timeout(self):
+        for baudrate in [9600, 57600, 115200, 1000000]:
+            for addr_width in [32, 64]:
+                comm, _ = self._comm_uart(baudrate=baudrate, addr_width=addr_width)
+                length  = comm.max_read_burst_length
+                self.assertLess((2 + addr_width//8 + 4*length)*10/baudrate, 100e-3)
+        # No impact at 115200 bauds and above.
+        self.assertEqual(self._comm_uart(baudrate=115200)[0].max_read_burst_length, 255)
 
     def test_read_timeout_does_not_block(self):
         # A lost response raises after the read timeout instead of blocking forever, and stale
