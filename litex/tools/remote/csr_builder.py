@@ -25,7 +25,7 @@ class CSRElements:
         raise AttributeError("No such element " + attr)
 
 class CSRRegister:
-    def __init__(self, readfn, writefn, name, addr, length, data_width, mode):
+    def __init__(self, readfn, writefn, name, addr, length, data_width, mode, ordering="big"):
         self.readfn     = readfn
         self.writefn    = writefn
         self.name       = name
@@ -33,6 +33,7 @@ class CSRRegister:
         self.length     = length
         self.data_width = data_width
         self.mode       = mode
+        self.ordering   = ordering # Ordering of the words of the CSRs wider than data_width.
 
     def read(self):
         if self.mode not in ["rw", "ro"]:
@@ -41,6 +42,8 @@ class CSRRegister:
         if isinstance(datas, int):
             return datas
         else:
+            if self.ordering == "little":
+                datas = datas[::-1]
             data = 0
             for i in range(self.length):
                 data = data << self.data_width
@@ -53,6 +56,8 @@ class CSRRegister:
         datas = []
         for i in range(self.length):
             datas.append((value >> ((self.length-1-i)*self.data_width)) & (2**self.data_width-1))
+        if self.ordering == "little":
+            datas = datas[::-1]
         self.writefn(self.addr, datas)
 
 class CSRMemoryRegion:
@@ -89,6 +94,9 @@ class CSRBuilder:
                 raise KeyError("csr_bus_address_width of {} provided but {} found in constants".format(
                     csr_bus_address_width, constant_csr_bus_address_width))
 
+            # Load csr_ordering from the constants (big when not specified).
+            self.csr_ordering = "little" if "config_csr_ordering_little" in self.constants.d else "big"
+
             self.csr_data_width        = csr_data_width
             self.csr_bus_address_width = csr_bus_address_width
             self.bases = self.build_bases()
@@ -115,7 +123,7 @@ class CSRBuilder:
             if group == "csr_register":
                 addr = int(addr.replace("0x", ""), 16)
                 length = int(length)
-                d[name] = CSRRegister(readfn, writefn, name, addr, length, self.csr_data_width, mode)
+                d[name] = CSRRegister(readfn, writefn, name, addr, length, self.csr_data_width, mode, self.csr_ordering)
         return CSRElements(d)
 
     def build_constants(self):
