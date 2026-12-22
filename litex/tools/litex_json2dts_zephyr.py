@@ -399,6 +399,7 @@ _overlay_handlers = {
     },
     'i2s_rx': {
         'handler': i2s_handler,
+        'alias': 'i2s_rx0',
         'compatible': 'litex,i2s',
         'node': 'i2s_rx',
         'soc_props': [
@@ -408,6 +409,7 @@ _overlay_handlers = {
     },
     'i2s_tx': {
         'handler': i2s_handler,
+        'alias': 'i2s_tx0',
         'compatible': 'litex,i2s',
         'node': 'i2s_tx',
         'soc_props': [
