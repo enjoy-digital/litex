@@ -174,5 +174,57 @@ class TestI2C(unittest.TestCase):
         }
         run_simulation(dut, generators, clocks, special_overrides={Tristate: MockTristate}, vcd_name="i2c.vcd")
 
+    def test_i2c_clock_stretching(self):
+        # Slave stretching SCL after the 4th bit and before the ACK: the Master has to wait and to
+        # respect the SCL high time once released.
+        load    = 15
+        byte    = 0xa6
+        stretch = {4: 200, 8: 300}
+        pads    = _MockPads()
+        dut     = I2CMaster(pads)
+        bits    = []
+        highs   = []
+        done    = []
+
+        def generator():
+            yield from dut.bus.write(I2C_CONFIG_ADDR, load)
+            yield from dut.bus.write(I2C_XFER_ADDR, I2C_START)
+            while not ((yield from dut.bus.read(I2C_XFER_ADDR)) & I2C_IDLE):
+                yield
+            yield from dut.bus.write(I2C_XFER_ADDR, I2C_WRITE | byte)
+            while not ((yield from dut.bus.read(I2C_XFER_ADDR)) & I2C_IDLE):
+                yield
+            done.append((yield from dut.bus.read(I2C_XFER_ADDR)) & I2C_ACK)
+
+        @passive
+        def slave():
+            scl_d = 1
+            high  = 0
+            hold  = 0
+            fall  = 0
+            while True:
+                scl = (yield dut.scl_t.i)
+                if scl and not scl_d:
+                    bits.append((yield dut.sda_t.i))
+                    high = 0
+                high += scl
+                if not scl and scl_d:
+                    if fall:
+                        highs.append(high)
+                    hold  = stretch.get(fall, 0)
+                    # ACK on 9th bit.
+                    yield dut.sda_tristate.i_mock.eq(fall != 8)
+                    fall += 1
+                yield dut.scl_tristate.i_mock.eq(hold == 0)
+                hold  = max(0, hold - 1)
+                scl_d = scl
+                yield
+
+        run_simulation(dut, [generator(), slave()], special_overrides={Tristate: MockTristate})
+        self.assertEqual(bits, [(byte >> (7 - i)) & 1 for i in range(8)] + [0])
+        self.assertEqual(done, [I2C_ACK])
+        self.assertGreaterEqual(min(highs), load + 1)
+
+
 if __name__ == "__main__":
     unittest.main()
