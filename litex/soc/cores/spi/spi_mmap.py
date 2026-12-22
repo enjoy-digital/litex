@@ -351,9 +351,9 @@ class SPICtrl(LiteXModule):
                 CSRField("divider", size=16, offset=16, description="Slot clock divider.", values=[
                     ("``0x0000``", "Reserved."),
                     ("``0x0001``", "Reserved."),
-                    ("``0x0002``", "SPI-Clk = Sys-Clk/2."),
-                    ("``0x0004``", "SPI-Clk = Sys-Clk/4."),
-                    ("``0xxxxx``", "SPI-Clk = Sys-Clk/xxxxx."),
+                    ("``0x0002``", "SPI-Clk = Sys-Clk/4."),
+                    ("``0x0004``", "SPI-Clk = Sys-Clk/6."),
+                    ("``0xxxxx``", "SPI-Clk = Sys-Clk/(xxxxx + 2) (even values, bit 0 is ignored)."),
                 ], reset=default_slot_divider),
                 CSRField("wait",    size=16, offset=32, description="Slot wait time.", values=[
                     ("``0x0000``", "No wait time."),
