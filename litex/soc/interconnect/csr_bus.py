@@ -75,6 +75,7 @@ class Interface(Record):
         return Interface(
             data_width    = len(other.dat_w),
             address_width = len(other.adr),
+            alignment     = other.alignment,
         )
 
     def write(self, adr, dat):
