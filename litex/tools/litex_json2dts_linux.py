@@ -362,6 +362,9 @@ def generate_dts(d, initrd_start=None, initrd_size=None, initrd=None, root_devic
     cpu_isa    = d["constants"].get("config_cpu_isa", None)
     cpu_mmu    = d["constants"].get("config_cpu_mmu", None)
     polling    = polling or cpu_name == "gowin_ae350"
+    if (cpu_family == "riscv") and (cpu_isa is None):
+        raise ValueError(f"CONFIG_CPU_ISA not found in the SoC constants: the {cpu_name} CPU is not "
+            "supported, use a Linux capable CPU (ex: vexriscv_smp, vexiiriscv, naxriscv, rocket).")
 
     # Header ---------------------------------------------------------------------------------------
     platform = d["constants"]["config_platform_name"]

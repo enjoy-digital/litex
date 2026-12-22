@@ -126,6 +126,14 @@ class TestLiteXJson2DTSLinux(unittest.TestCase):
             "sdcard_phy_support_8x": 1,
         })))
 
+    def test_riscv_requires_isa(self):
+        # Ex: non-SMP VexRiscv, that also has no interrupt controller supported by the generator.
+        d = self.riscv_soc()
+        del d["constants"]["config_cpu_isa"]
+        d["constants"]["config_cpu_name"] = "vexriscv"
+        with self.assertRaisesRegex(ValueError, "CONFIG_CPU_ISA.*vexriscv CPU is not supported"):
+            generate_dts(d)
+
 
 if __name__ == "__main__":
     unittest.main()
