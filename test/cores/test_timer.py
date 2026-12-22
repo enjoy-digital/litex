@@ -87,3 +87,27 @@ class TestTimer(unittest.TestCase):
 
         timer = Timer()
         run_simulation(timer, generator(timer))
+
+    def test_periodic_timer_period(self):
+        # Check the documented period: reload + 1 cycles.
+        for reload in [1, 2, 9, 10]:
+            with self.subTest(reload=reload):
+                dut    = Timer()
+                events = []
+
+                def generator():
+                    yield dut._en.storage.eq(0)
+                    yield dut._load.storage.eq(0)
+                    yield dut._reload.storage.eq(reload)
+                    yield
+                    yield dut._en.storage.eq(1)
+                    trigger_d = 1
+                    for cycle in range(64):
+                        trigger = (yield dut.ev.zero.trigger)
+                        if trigger and not trigger_d:
+                            events.append(cycle)
+                        trigger_d = trigger
+                        yield
+
+                run_simulation(dut, generator())
+                self.assertEqual({b - a for a, b in zip(events, events[1:])}, {reload + 1})

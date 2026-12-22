@@ -48,7 +48,7 @@ class Timer(LiteXModule):
 
     - Disable the Timer
     - Set the ``load`` register to 0
-    - Set the ``reload`` register to the expected period
+    - Set the ``reload`` register to the expected period - 1
     - Enable the Timer
 
     For both modes, the CPU can be advertised by an IRQ that the duration/period has elapsed. (The
@@ -58,8 +58,8 @@ class Timer(LiteXModule):
             In One-Shot mode, the value written to this register specifies the Timer's duration in
             clock cycles.""")
         self._reload = CSRStorage(width, description="""Reload value when Timer reaches ``0``.
-            In Periodic mode, the value written to this register specify the Timer's period in
-            clock cycles.""")
+            In Periodic mode, the value written to this register specifies the Timer's period minus
+            one, in clock cycles (the period is ``reload + 1`` cycles). ``0`` disables the reload.""")
         self._en = CSRStorage(1, description="""Enable flag of the Timer.
             Set this flag to ``1`` to enable/start the Timer.  Set to ``0`` to disable the Timer.""")
         self._update_value = CSRStorage(1, description="""Update trigger for the current countdown value.
