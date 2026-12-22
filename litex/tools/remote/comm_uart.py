@@ -20,6 +20,7 @@ CMD_READ_BURST_FIXED  = 0x04
 UARTBONE_MAX_BURST_LENGTH     = 255
 UARTBONE_WRITE_TIMEOUT        = 0.100
 UARTBONE_WRITE_TIMEOUT_MARGIN = 0.5
+UARTBONE_READ_TIMEOUT_MARGIN  = 0.9
 UARTBONE_READ_TIMEOUT         = 2.0  # Seconds without any received byte before a read fails.
 UARTBONE_PORT_POLL            = 0.05 # Serial port read timeout (polling period).
 
@@ -37,21 +38,35 @@ class CommUART(CSRBuilder):
             baudrate   = self.baudrate,
             addr_bytes = self.addr_bytes,
         )
+        self.max_read_burst_length = self._get_max_read_burst_length(
+            baudrate   = self.baudrate,
+            addr_bytes = self.addr_bytes,
+        )
         # Polling read timeout: a lost response must not block the caller (and litex_server) forever.
         self.port = serial.serial_for_url(port, self.baudrate, timeout=UARTBONE_PORT_POLL)
 
     @staticmethod
-    def _get_max_write_burst_length(baudrate, addr_bytes):
+    def _get_max_burst_length(baudrate, addr_bytes, margin):
         if baudrate <= 0:
             raise ValueError("baudrate must be greater than 0.")
         # UARTBone's gateware timeout is 100ms while outside RECEIVE-CMD.
-        # Keep half of that budget for serial transmission and leave the rest
-        # for Wishbone accesses and host/USB adapter jitter.
-        timeout    = UARTBONE_WRITE_TIMEOUT*UARTBONE_WRITE_TIMEOUT_MARGIN
+        # Only use a part (margin) of that budget for serial transmission.
+        timeout    = UARTBONE_WRITE_TIMEOUT*margin
         bytes_time = 10/baudrate # 1 start bit + 8 data bits + 1 stop bit.
         max_bytes  = int(timeout/bytes_time)
         max_words  = (max_bytes - (2 + addr_bytes)) // 4
         return max(1, min(UARTBONE_MAX_BURST_LENGTH, max_words))
+
+    @staticmethod
+    def _get_max_write_burst_length(baudrate, addr_bytes):
+        # Leave half of the budget for Wishbone accesses and host/USB adapter jitter.
+        return CommUART._get_max_burst_length(baudrate, addr_bytes, UARTBONE_WRITE_TIMEOUT_MARGIN)
+
+    @staticmethod
+    def _get_max_read_burst_length(baudrate, addr_bytes):
+        # The datas are sent by the gateware (no host jitter): only leave margin for the command and
+        # the Wishbone accesses.
+        return CommUART._get_max_burst_length(baudrate, addr_bytes, UARTBONE_READ_TIMEOUT_MARGIN)
 
     def open(self):
         if hasattr(self, "port"):
@@ -103,9 +118,15 @@ class CommUART(CSRBuilder):
             "incr" : CMD_READ_BURST_INCR,
             "fixed": CMD_READ_BURST_FIXED,
         }[burst]
-        self._write([cmd, length_int])
-        self._write(list((addr//4).to_bytes(self.addr_bytes, byteorder="big")))
-        raw = self._read(4*length_int)
+        raw    = bytes()
+        offset = 0
+        while offset < length_int:
+            size       = min(length_int - offset, self.max_read_burst_length)
+            burst_addr = addr//4 + (offset if burst == "incr" else 0)
+            self._write([cmd, size])
+            self._write(list((burst_addr).to_bytes(self.addr_bytes, byteorder="big")))
+            raw    += self._read(4*size)
+            offset += size
         for i in range(length_int):
             value = int.from_bytes(raw[4*i:4*(i + 1)], "big")
             if self.debug:
