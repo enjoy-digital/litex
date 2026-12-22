@@ -880,6 +880,19 @@ class AXILiteDecoder(LiteXModule):
             cmd_allowed[ch] = Signal()
             self.comb += cmd_allowed[ch].eq(locks[ch].ready | (slave_sel_dec[ch] == slave_sel_reg[ch]))
 
+        # Write datas have no address: they belong to the oldest command with incomplete datas. Only
+        # present them once this command is known: accepted (w_pending > 0) or being presented
+        # (w_pending = 0). Datas completed before their command is accepted (w_pending = -1) block the
+        # next ones: these could otherwise be offered to the wrong slave.
+        w_pending = Signal((10, True))
+        w_allowed = Signal()
+        self.sync += w_pending.eq(w_pending +
+            (master.aw.valid & master.aw.ready) -
+            (master.w.valid  & master.w.ready)
+        )
+        self.comb += w_allowed.eq((w_pending > 0) |
+            ((w_pending == 0) & master.aw.valid & cmd_allowed["write"]))
+
         # Connect master->slaves signals except valid/ready.
         for i, (_, slave) in enumerate(slaves):
             for channel, name, direction in master.layout_flat():
@@ -895,6 +908,8 @@ class AXILiteDecoder(LiteXModule):
                         # Hold off new commands while blocked on pending responses.
                         if channel in ["aw", "ar"]:
                             src = src & cmd_allowed[directions[channel]]
+                        if channel == "w":
+                            src = src & w_allowed
                     self.comb += dst.eq(src)
 
         # Connect slave->master signals masking not selected slaves.
@@ -912,6 +927,8 @@ class AXILiteDecoder(LiteXModule):
                     # not see aw/ar ready while its command is not presented to any slave).
                     if channel in ["aw", "ar"]:
                         mask = mask & Replicate(cmd_allowed[directions[channel]], len(dst))
+                    if channel == "w":
+                        mask = mask & Replicate(w_allowed, len(dst))
                     masked.append(src & mask)
                 if len(masked) > 0:
                     self.comb += dst.eq(reduce(or_, masked))
