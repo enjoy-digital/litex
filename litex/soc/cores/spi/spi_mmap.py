@@ -411,9 +411,9 @@ class SPITXMMAP(LiteXModule):
         # FSM.
         self.fsm = fsm = FSM(reset_state="IDLE")
         fsm.act("IDLE",
-            If(bus.stb & bus.cyc & bus.we,
-                # Return error on invalid access.
-                If(~valid_slot | ~valid_sel,
+            If(bus.stb & bus.cyc,
+                # Return error on read (write-only) or invalid access.
+                If(~bus.we | ~valid_slot | ~valid_sel,
                     NextState("ERROR")
                 # Return error when slot is disabled.
                 ).Elif(~slot_enable,
@@ -471,9 +471,9 @@ class SPIRXMMAP(LiteXModule):
         # FSM.
         self.fsm = fsm = FSM(reset_state="IDLE")
         fsm.act("IDLE",
-            If(bus.stb & bus.cyc & ~bus.we,
-                # Return error on invalid access.
-                If(~valid_slot,
+            If(bus.stb & bus.cyc,
+                # Return error on write (read-only) or invalid access.
+                If(bus.we | ~valid_slot,
                     NextState("ERROR")
                 # Return error when slot is disabled.
                 ).Elif(~slot_enable,
