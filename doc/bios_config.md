@@ -154,7 +154,7 @@ configuration. These are not normally set manually by targets.
 | `CONFIG_CSR_ORDERING_BIG` | CSR subregister ordering is big-endian style. |
 | `CONFIG_CSR_ORDERING_LITTLE` | CSR subregister ordering is little-endian style. |
 | `CONFIG_MAIN_RAM_INIT` | Main RAM has an initialization image. |
-| `CONFIG_L2_SIZE` | L2 cache size when an L2 cache is present. |
+| `CONFIG_L2_SIZE` | L2 cache size when an L2 cache is present (largest one when several regions have their own). |
 | `CONFIG_HAS_I2C` | At least one LiteX I2C controller is present. |
 
 Some CPU integrations also provide Linux/device-tree metadata, such as

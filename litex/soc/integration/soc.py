@@ -1667,7 +1667,6 @@ class SoC(LiteXModule):
             if l2_cache_full_memory_we:
                 cache = FullMemoryWE()(cache)
             self.add_module(name="{}_cache".format(name), module=cache)
-            self.add_config("L2_SIZE", l2_cache_size)
 
         self.bus.add_slave(name=region_name, slave=bus, region=SoCRegion(
             origin = origin,
@@ -1675,12 +1674,21 @@ class SoC(LiteXModule):
             mode   = mode,
             cached = cached,
             linker = linker))
+        if l2_cache_size:
+            self._declare_l2_cache(region_name, l2_cache_size)
         self.add_module(name=name, module=hyperram)
         self.logger.info("HyperRAM {} {} {}.".format(
             colorer(name),
             colorer("added", color="green"),
             self.bus.regions[region_name]))
         return hyperram
+
+    # Declare L2 Cache -----------------------------------------------------------------------------
+    def _declare_l2_cache(self, region_name, size):
+        # Each region can have its own L2 Cache: the software flushes them from the regions.
+        self.bus.regions[region_name].l2_size = size
+        # CONFIG_L2_SIZE is the size of the largest one.
+        self.add_config("L2_SIZE", max(size, self.constants.get("CONFIG_L2_SIZE", 0)), check_duplicate=False)
 
     # Add CSR Bridge -------------------------------------------------------------------------------
     def add_csr_bridge(self, name="csr", origin=None, with_register=False):
@@ -2626,9 +2634,9 @@ class LiteXSoC(SoC):
                     with_refill_bypass = l2_cache_refill_bypass)
                 if l2_cache_full_memory_we:
                     l2_cache = FullMemoryWE()(l2_cache)
-                self.l2_cache = l2_cache
-                litedram_wb = self.l2_cache.slave
-                self.add_config("L2_SIZE", l2_cache_size)
+                self.add_module(name="l2_cache" if not hasattr(self, "l2_cache") else f"{name}_l2_cache", module=l2_cache)
+                litedram_wb = l2_cache.slave
+                self._declare_l2_cache("main_ram", l2_cache_size)
             else:
                 litedram_wb = wishbone.Interface(data_width=port.data_width, address_width=32, addressing="word")
                 self.submodules += wishbone.Converter(wb_sdram, litedram_wb)
@@ -3209,8 +3217,8 @@ class LiteXSoC(SoC):
                 reverse   = l2_cache_reverse)
             if l2_cache_full_memory_we:
                 l2_cache = FullMemoryWE()(l2_cache)
-            self.l2_cache = l2_cache
-            self.add_config("L2_SIZE", l2_cache_size)
+            self.add_module(name="l2_cache" if not hasattr(self, "l2_cache") else f"{name}_l2_cache", module=l2_cache)
+            self._declare_l2_cache(name, l2_cache_size)
         else:
             self.submodules += wishbone.Converter(wb_spiram, spiram.bus)
 
