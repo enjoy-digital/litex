@@ -14,12 +14,11 @@ from migen.genlib import roundrobin
 
 from litex.gen import *
 
-from litex.gen.genlib.misc import WaitTimer
-
 from litex.build.generic_platform import *
 
 from litex.soc.interconnect import stream
 from litex.soc.interconnect.axi.axi_common import *
+from litex.soc.interconnect.axi.axi_timeout import _AXITimeoutBase
 
 # AXI-Lite Definition ------------------------------------------------------------------------------
 
@@ -656,62 +655,10 @@ class AXILiteClockDomainCrossing(LiteXModule):
 
 # AXI-Lite Timeout ---------------------------------------------------------------------------------
 
-class AXILiteTimeout(LiteXModule):
+class AXILiteTimeout(_AXITimeoutBase):
     """Protect master against slave timeouts (master _has_ to respond correctly)"""
     def __init__(self, master, cycles):
-        self.error = Signal()
-        wr_error   = Signal()
-        rd_error   = Signal()
-
-        # # #
-
-        self.comb += self.error.eq(wr_error | rd_error)
-
-        wr_timer = WaitTimer(cycles)
-        rd_timer = WaitTimer(cycles)
-        self.submodules += wr_timer, rd_timer
-
-        def channel_fsm(timer, wait_cond, error, response):
-            fsm = FSM(reset_state="WAIT")
-            fsm.act("WAIT",
-                timer.wait.eq(wait_cond),
-                # done is updated in `sync`, so we must make sure that `ready` has not been issued
-                # by slave during that single cycle, by checking `timer.wait`.
-                If(timer.done & timer.wait,
-                    error.eq(1),
-                    NextState("RESPOND")
-                )
-            )
-            fsm.act("RESPOND", *response)
-            return fsm
-
-        self.wr_fsm = channel_fsm(
-            timer     = wr_timer,
-            wait_cond = (master.aw.valid & ~master.aw.ready) | (master.w.valid & ~master.w.ready),
-            error     = wr_error,
-            response  = [
-                master.aw.ready.eq(master.aw.valid),
-                master.w.ready.eq(master.w.valid),
-                master.b.valid.eq(~master.aw.valid & ~master.w.valid),
-                master.b.resp.eq(RESP_SLVERR),
-                If(master.b.valid & master.b.ready,
-                    NextState("WAIT")
-                )
-            ])
-
-        self.rd_fsm = channel_fsm(
-            timer     = rd_timer,
-            wait_cond = master.ar.valid & ~master.ar.ready,
-            error     = rd_error,
-            response  = [
-                master.ar.ready.eq(master.ar.valid),
-                master.r.valid.eq(~master.ar.valid),
-                master.r.resp.eq(RESP_SLVERR),
-                master.r.data.eq(2**len(master.r.data) - 1),
-                If(master.r.valid & master.r.ready,
-                    NextState("WAIT")
-                )
-            ])
+        _AXITimeoutBase.__init__(self, master, cycles, axi_full=False)
 
 # AXI-Lite Interconnect Components -----------------------------------------------------------------
 
