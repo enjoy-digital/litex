@@ -2853,7 +2853,8 @@ class LiteXSoC(SoC):
         with_igmp               = False,
         igmp_groups             = None,
         igmp_interval           = 10,
-        eth_mtu                 = None):
+        eth_mtu                 = None,
+        rx_cdc_depth            = None):
         if phy is None:
             self.logger.error("Etherbone requires {}.".format(
                 colorer("phy", color="red")))
@@ -2873,6 +2874,10 @@ class LiteXSoC(SoC):
         self.check_if_exists(f"ethcore_{name}")
         if not eth_mtu:
             eth_mtu = eth_mtu_default
+        # MAC RX CDC FIFO depth: the PHY can't apply backpressure, so incoming frames are buffered
+        # there while Etherbone executes the previous records on the bus (deepen it when bus
+        # accesses are slower than the link, to avoid dropping back-to-back write packets).
+        ethcore_kwargs = {} if rx_cdc_depth is None else {"rx_cdc_depth": rx_cdc_depth}
         ethcore = LiteEthUDPIPCore(
             phy         = phy,
             mac_address = mac_address,
@@ -2888,6 +2893,7 @@ class LiteXSoC(SoC):
             interface   = {True :            "hybrid", False: "crossbar"}[with_ethmac],
             endianness  = {True : self.cpu.endianness, False:      "big"}[with_ethmac],
             eth_mtu     = eth_mtu,
+            **ethcore_kwargs,
         )
         # PHY's eth_tx/eth_rx clock domains (the core's eth_tx/eth_rx, at any data width: some PHYs
         # name them differently, ex eth0_tx/eth0_rx).
