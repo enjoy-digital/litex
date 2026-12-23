@@ -18,6 +18,15 @@ class TestOpenFPGALoader(unittest.TestCase):
             "--device", "/dev/ttyUSB2",
         ])
 
+    def test_busdev_num_option(self):
+        programmer = OpenFPGALoader(cable="ft2232", busdev_num="001:004")
+
+        self.assertEqual(programmer.cmd, [
+            "openFPGALoader",
+            "--cable",      "ft2232",
+            "--busdev-num", "001:004",
+        ])
+
     def test_legacy_positional_arguments(self):
         programmer = OpenFPGALoader(
             "board", "cable", 10e6, "fpga-part", 2, "ftdi-serial")
