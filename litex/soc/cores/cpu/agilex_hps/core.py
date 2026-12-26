@@ -389,6 +389,23 @@ class AgilexHPS(CPU):
             "i_emif_hps_oct_oct_rzqin"           : pads.rzq,
         })
 
+        # Declare the HPS memory to the configuration firmware.
+        self._add_emif_assignments(dq_width, emif_config)
+
+    def _add_emif_assignments(self, dq_width, emif_config):
+        # Without these, the memory calibrates but the fabric never reports "early user mode" and U-Boot
+        # refuses to enable the bridges. Altera's HPS EMIF wrapper adds them itself, emif_io96b_lpddr4
+        # alone does not (see ip/altera/emif_io96b/ip_emif_hps/elaborate.tcl).
+        die_density = int(emif_config.get("MEM_DIE_DENSITY_GBITS", 16)) # Gbit per x16 die, IP default.
+        ranks       = int(emif_config.get("MEM_CHANNEL_CS_WIDTH",   1))
+        capacity    = die_density*(dq_width//16)*ranks
+        self.platform.add_platform_command('set_global_assignment -name HPS_ISW_EMIF "HPS_IO_NUM 1 '
+            f'HPS_IO_CONFIG 1x{dq_width} IO96B0_PLL 1 MEM_CHANNEL_CAPACITY_GBITS {capacity:.1f}"')
+        cal = f"{self.hps_name}|emif_hps|emif_hps|emif_arch_top|io0.calip_0|cal_0"
+        for block in ["cal_arch_0|u_iossm|iossm", "gen_tniu.tniu|tniu|target_0.target_lite_inst_0"]:
+            self.platform.add_platform_command(
+                f"set_instance_assignment -name HPS_EMIF_BANK_LOCATION PRIMARY -to {cal}|{block}")
+
     # Qsys Export bookkeeping ----------------------------------------------------------------------
     def _export_bridge(self, export, role, clock_domain):
         cfg      = self.cfg
