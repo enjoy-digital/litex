@@ -38,6 +38,7 @@ HPS_VARIANTS = {
         h2f_awidth      = 30,                        # 1GB window.
         h2f_data_widths = [32, 64, 128, 256],
         f2h_data_widths = [128, 256, 512],
+        h2f_id_width    = 9,
         f2h_irq_width   = 64,
         f2h_irq_spi     = 17,                        # GIC INTID 49 - 32.  [CONFIRMED: rocketboards HOWTO]
         uart0_base      = 0xffc0_2000,               # [CONFIRMED: socfpga_agilex.dtsi]
@@ -55,13 +56,14 @@ HPS_VARIANTS = {
         gcc_cpu         = "cortex-a55",              # Common baseline for the A76/A55 pair.
         device_family   = "Agilex 5",
         hps_ip          = "intel_agilex_5_soc",      # [CONFIRMED: agilex5_soc_devkit_ghrd construct_subsys_hps.tcl]
-        emif            = "emif_ph2",                # [CONFIRMED: agilex5 GHRD + litex_agilex_test]
+        emif            = "emif_io96b_lpddr4",       # [CONFIRMED: replaces emif_ph2 (Quartus Pro 26.3.1)]
         h2f_lw_base     = 0x2000_0000,               # [VERIFY: Agilex 5 HPS TRM (intel search "0x00_2000_0000")]
         h2f_lw_awidth   = 29,                        # 512MB window.  [CONFIRMED: LWH2F_Address_Width 29]
         h2f_base        = 0x8000_0000,               # [CONFIRMED: demo doc 08]
         h2f_awidth      = 30,                        # Exposed as 1GB (component supports up to 256GB).
         h2f_data_widths = [32, 64, 128],
         f2h_data_widths = [],                        # fpga2hps is ACE5-Lite (not expressible in LiteX AXI).
+        h2f_id_width    = 4,                         # [CONFIRMED: generated module, Quartus Pro 26.3.1]
         f2h_irq_width   = 64,
         f2h_irq_spi     = None,                       # [VERIFY: Agilex 5 TRM (candidates INTID 72-135)]
         uart0_base      = 0x10c0_2000,               # [CONFIRMED: socfpga_agilex5.dtsi]
@@ -79,13 +81,14 @@ HPS_VARIANTS = {
         gcc_cpu         = "cortex-a55",
         device_family   = "Agilex 3",
         hps_ip          = "intel_agilex_3_soc",      # [VERIFY: Agilex 3 GHRD (by analogy to agilex_5_soc)]
-        emif            = "emif_ph2",                # [LIKELY: same in-fabric EMIF as Agilex 5]
+        emif            = "emif_io96b_lpddr4",       # [LIKELY: same in-fabric EMIF as Agilex 5]
         h2f_lw_base     = 0x2000_0000,               # [VERIFY: Agilex 3 dtsi (assumed == Agilex 5)]
         h2f_lw_awidth   = 29,
         h2f_base        = 0x8000_0000,
         h2f_awidth      = 30,
         h2f_data_widths = [32, 64, 128],
         f2h_data_widths = [],
+        h2f_id_width    = 4,
         f2h_irq_width   = 64,
         f2h_irq_spi     = None,                       # [VERIFY: Agilex 3 TRM]
         uart0_base      = 0x10c0_2000,               # [VERIFY: socfpga_agilex3.dtsi (assumed == Agilex 5)]
@@ -143,6 +146,7 @@ class AgilexHPS(CPU):
         self.cfg          = cfg = HPS_VARIANTS[variant]
         self.human_name   = cfg["human_name"]
         self.gcc_flags    = f"-mcpu={cfg['gcc_cpu']} -D__agilex_hps__ -D__{variant}_hps__"
+        self.is_soc_ip    = variant in ["agilex3", "agilex5"] # intel_agilex_{3,5}_soc component.
 
         self.reset        = Signal() # Not used (HPS is not reset from the fabric).
         self.interrupt    = Signal(cfg["f2h_irq_width"]) # F2H IRQs (GIC SPI base cfg["f2h_irq_spi"]).
@@ -162,6 +166,16 @@ class AgilexHPS(CPU):
         self.cpu_params  = {}           # Instance ports of the generated Qsys module.
 
         # # #
+
+        # Disable unused HPS bridges ---------------------------------------------------------------
+        # On Agilex 5/3 they are enabled by default and Platform Designer fails when their clocks and
+        # resets are left unconnected. Bridges added later (or by the target) override these.
+        if self.is_soc_ip:
+            self.add_hps_config({
+                "H2F_Width"          : 0, # HPS -> Fabric.
+                "f2sdram_data_width" : 0, # Fabric -> SDRAM.
+                "f2s_data_width"     : 0, # Fabric -> HPS.
+            })
 
         # H2F LW as Bus Master ---------------------------------------------------------------------
         self.pbus = self.add_axi_h2f_lw_master()
@@ -183,12 +197,15 @@ class AgilexHPS(CPU):
     # AXI Master helper (HPS -> Fabric bridges share the same channel wiring) ----------------------
     def _connect_axi_master(self, export, axi_if, clock_domain):
         # Wire an HPS-side AXI4 master interface (exported as `<export>_*`) to a LiteX AXIInterface.
-        rst_n = Signal(reset=1)
-        self.comb += rst_n.eq(~ResetSignal(clock_domain))
+        if self.is_soc_ip:
+            self.cpu_params[f"i_{export}_rst_reset"] = ResetSignal(clock_domain)
+        else:
+            rst_n = Signal(reset=1)
+            self.comb += rst_n.eq(~ResetSignal(clock_domain))
+            self.cpu_params[f"i_{export}_rst_reset_n"] = rst_n
         self.cpu_params.update({
-            # Clk/Rst.
+            # Clk.
             f"i_{export}_clk_clk"       : ClockSignal(clock_domain),
-            f"i_{export}_rst_reset_n"   : rst_n,
             # AW.
             f"o_{export}_awid"          : axi_if.aw.id,
             f"o_{export}_awaddr"        : axi_if.aw.addr,
@@ -248,8 +265,8 @@ class AgilexHPS(CPU):
     def add_axi_h2f_lw_master(self, clock_domain="sys"):
         assert self.h2f_lw_master is None
         cfg     = self.cfg
-        axi_lw  = axi.AXIInterface(data_width=32, address_width=32, id_width=9, version="axi4",
-            clock_domain=clock_domain)
+        axi_lw  = axi.AXIInterface(data_width=32, address_width=32, id_width=cfg["h2f_id_width"],
+            version="axi4", clock_domain=clock_domain)
         self.h2f_lw_master = axi_lw
         export  = "h2f_lw_axi"
 
@@ -259,7 +276,10 @@ class AgilexHPS(CPU):
         self.cpu_params[f"o_{export}_awaddr"] = awaddr
         self.cpu_params[f"o_{export}_araddr"] = araddr
 
-        self.add_hps_config({"LWH2F_Enable": "true"}) # [VERIFY: exact enable param per family]
+        if self.is_soc_ip:
+            self.add_hps_config({"LWH2F_Width": 32})
+        else:
+            self.add_hps_config({"LWH2F_Enable": "true"}) # [VERIFY: exact enable param per family]
         self._export_bridge(export, "h2f_lw", clock_domain)
         return axi_lw
 
@@ -268,7 +288,7 @@ class AgilexHPS(CPU):
         assert self.h2f_master is None
         cfg = self.cfg
         assert data_width in cfg["h2f_data_widths"]
-        axi_h2f = axi.AXIInterface(data_width=data_width, address_width=32, id_width=9,
+        axi_h2f = axi.AXIInterface(data_width=data_width, address_width=32, id_width=cfg["h2f_id_width"],
             version="axi4", clock_domain=clock_domain)
         self.h2f_master = axi_h2f
         export = "h2f_axi"
@@ -279,6 +299,8 @@ class AgilexHPS(CPU):
         self.cpu_params[f"o_{export}_araddr"] = araddr
 
         self.add_hps_config({"H2F_Width": data_width}) # [VERIFY: exact width param per family]
+        if self.is_soc_ip:
+            self.add_hps_config({"H2F_Address_Width": cfg["h2f_awidth"]})
         self._export_bridge(export, "h2f", clock_domain)
         return axi_h2f
 
@@ -328,30 +350,61 @@ class AgilexHPS(CPU):
 
     # HPS EMIF (LPDDR4 attached to the HPS, Agilex 5/3) --------------------------------------------
     def add_emif(self, pads, refclk_pads, config=None):
-        # HPS DDR on Agilex 5/3 goes through an in-fabric EMIF (emif_ph2) connected to the HPS SDRAM
-        # initiator; the bitstream must be present for HPS DDR to work.
+        # HPS DDR on Agilex 5/3 goes through an in-fabric EMIF (emif_io96b) connected to the HPS IO96B
+        # interface; the bitstream must be present for HPS DDR to work.
         assert self.emif is None
-        if self.cfg["emif"] != "emif_ph2":
+        if self.cfg["emif"] != "emif_io96b_lpddr4":
             raise NotImplementedError(f"add_emif() is not supported on {self.variant}.")
-        emif_config = {} # [VERIFY: emif_ph2 HPS-mode params from agilex5 GHRD construct_agilex_emif.tcl]
+
+        # Single channel LPDDR4, x16 or x32.
+        dq_width = len(pads.dq)
+        assert dq_width in [16, 32]
+        emif_config = {
+            "IS_HPS"                    : "true", # [CONFIRMED: ip/altera/emif_io96b/ecc_hps/compose.tcl]
+            "MEM_NUM_CHANNELS"          : 1,
+            "MEM_CHANNEL_DATA_DQ_WIDTH" : dq_width,
+        } # [VERIFY: memory preset/timings and refclk frequency vs board]
         emif_config.update(config or {})
         self.emif = (pads, refclk_pads, emif_config)
 
+        # HPS side of the EMIF interface.
+        self.add_hps_config({
+            "EMIF_AXI_Enable" : "true",
+            "EMIF_Topology"   : {16: 0, 32: 1}[dq_width], # 1x16-bit / 1x32-bit.
+        })
+
         # Exported EMIF conduits (physical LPDDR4 pins, located by the platform).
         self.cpu_params.update({
-            "i_emif_hps_ref_clk_clk"   : refclk_pads.p,
-            "o_emif_hps_mem_mem_ck_t"  : pads.clk_p,
-            "o_emif_hps_mem_mem_ck_c"  : pads.clk_n,
-            "o_emif_hps_mem_mem_cke"   : pads.cke,
-            "o_emif_hps_mem_mem_reset_n" : pads.reset_n,
-            "o_emif_hps_mem_mem_cs"    : pads.cs,
-            "o_emif_hps_mem_mem_ca"    : pads.ca,
-            "io_emif_hps_mem_mem_dq"   : pads.dq,
-            "io_emif_hps_mem_mem_dqs_t": pads.dqs_p,
-            "io_emif_hps_mem_mem_dqs_c": pads.dqs_n,
-            "io_emif_hps_mem_mem_dmi"  : pads.dmi,
-            "i_emif_hps_oct_oct_rzqin" : pads.rzq,
+            "i_emif_hps_ref_clk_clk"             : refclk_pads.p,
+            "o_emif_hps_mem_ck_mem_ck_t"         : pads.clk_p,
+            "o_emif_hps_mem_ck_mem_ck_c"         : pads.clk_n,
+            "o_emif_hps_reset_n_mem_reset_n"     : pads.reset_n,
+            "o_emif_hps_mem_mem_cke"             : pads.cke,
+            "o_emif_hps_mem_mem_cs"              : pads.cs,
+            "o_emif_hps_mem_mem_ca"              : pads.ca,
+            "io_emif_hps_mem_mem_dq"             : pads.dq,
+            "io_emif_hps_mem_mem_dqs_t"          : pads.dqs_p,
+            "io_emif_hps_mem_mem_dqs_c"          : pads.dqs_n,
+            "io_emif_hps_mem_mem_dmi"            : pads.dmi,
+            "i_emif_hps_oct_oct_rzqin"           : pads.rzq,
         })
+
+        # Declare the HPS memory to the configuration firmware.
+        self._add_emif_assignments(dq_width, emif_config)
+
+    def _add_emif_assignments(self, dq_width, emif_config):
+        # Without these, the memory calibrates but the fabric never reports "early user mode" and U-Boot
+        # refuses to enable the bridges. Altera's HPS EMIF wrapper adds them itself, emif_io96b_lpddr4
+        # alone does not (see ip/altera/emif_io96b/ip_emif_hps/elaborate.tcl).
+        die_density = int(emif_config.get("MEM_DIE_DENSITY_GBITS", 16)) # Gbit per x16 die, IP default.
+        ranks       = int(emif_config.get("MEM_CHANNEL_CS_WIDTH",   1))
+        capacity    = die_density*(dq_width//16)*ranks
+        self.platform.add_platform_command('set_global_assignment -name HPS_ISW_EMIF "HPS_IO_NUM 1 '
+            f'HPS_IO_CONFIG 1x{dq_width} IO96B0_PLL 1 MEM_CHANNEL_CAPACITY_GBITS {capacity:.1f}"')
+        cal = f"{self.hps_name}|emif_hps|emif_hps|emif_arch_top|io0.calip_0|cal_0"
+        for block in ["cal_arch_0|u_iossm|iossm", "gen_tniu.tniu|tniu|target_0.target_lite_inst_0"]:
+            self.platform.add_platform_command(
+                f"set_instance_assignment -name HPS_EMIF_BANK_LOCATION PRIMARY -to {cal}|{block}")
 
     # Qsys Export bookkeeping ----------------------------------------------------------------------
     def _export_bridge(self, export, role, clock_domain):
@@ -384,11 +437,16 @@ class AgilexHPS(CPU):
             tcl.append(f"add_instance emif_hps {cfg['emif']}")
             for param, value in emif_config.items():
                 tcl.append(f"set_instance_parameter_value emif_hps {{{param}}} {{{value}}}")
-            # [VERIFY: HPS<->EMIF endpoints from agilex5 GHRD (agilex_hps.emif0_ch0_axi -> emif_hps.s0_axi4)].
-            tcl.append("add_connection hps.emif0_ch0_axi emif_hps.s0_axi4")
-            tcl.append("set_interface_property emif_hps_mem EXPORT_OF emif_hps.mem_0")
-            tcl.append("set_interface_property emif_hps_oct EXPORT_OF emif_hps.oct_0")
-            tcl.append("set_interface_property emif_hps_ref_clk EXPORT_OF emif_hps.ref_clk_0")
+            tcl.append("add_connection hps.io96b0_to_hps emif_hps.io96b0_to_hps")
+            for export, iface, qsys_type, direction in [
+                ("emif_hps_mem",     "mem_0",       "conduit", "end"),
+                ("emif_hps_mem_ck",  "mem_ck_0",    "conduit", "end"),
+                ("emif_hps_reset_n", "mem_reset_n", "conduit", "end"),
+                ("emif_hps_oct",     "oct_0",       "conduit", "end"),
+                ("emif_hps_ref_clk", "ref_clk",     "clock",   "end"),
+            ]:
+                tcl.append(f"add_interface {export} {qsys_type} {direction}")
+                tcl.append(f"set_interface_property {export} EXPORT_OF emif_hps.{iface}")
 
         # Bridge/IRQ/Reset Exports (deterministic <export>_<role> module ports).
         for export, iface, qsys_type, direction in self.hps_exports:
@@ -402,10 +460,25 @@ class AgilexHPS(CPU):
     def do_finalize(self):
         cfg = self.cfg
         # Interrupt / Reset exports.
-        self.cpu_params["i_f2h_irq0_irq"]        = self.interrupt # [VERIFY: irq export name/width]
-        self.cpu_params["o_h2f_reset_reset_n"]   = self.h2f_rst_n # [VERIFY: reset export name/polarity]
+        if self.is_soc_ip:
+            # Two 32-bit IRQ interfaces on the HPS component.
+            self.add_hps_config({"F2H_IRQ_Enable": "true"})
+            f2h_irqs = [
+                ("f2h_irq0", "fpga2hps_interrupt_irq0", self.interrupt[0:32]),
+                ("f2h_irq1", "fpga2hps_interrupt_irq1", self.interrupt[32:64]),
+            ]
+        else:
+            f2h_irqs = [("f2h_irq0", "f2h_irq0", self.interrupt)] # [VERIFY: irq export name/width]
+        for export, iface, irq in f2h_irqs:
+            self.cpu_params[f"i_{export}_irq"] = irq
+            self.hps_exports.append((export, iface, "interrupt", "receiver"))
+        if self.is_soc_ip:
+            h2f_reset = Signal()
+            self.cpu_params["o_h2f_reset_reset"] = h2f_reset
+            self.comb += self.h2f_rst_n.eq(~h2f_reset)
+        else:
+            self.cpu_params["o_h2f_reset_reset_n"] = self.h2f_rst_n # [VERIFY: reset export name/polarity]
         self.hps_exports += [
-            ("f2h_irq0",  "f2h_irq0",  "interrupt", "receiver"),
             ("h2f_reset", "h2f_reset", "reset",     "start"),
         ]
 
@@ -413,4 +486,9 @@ class AgilexHPS(CPU):
         from litex.build.altera.quartus import AlteraQuartusToolchain
         assert isinstance(self.platform.toolchain, AlteraQuartusToolchain)
         self.platform.toolchain.add_qsys_system(self.hps_name, self.generate_hps_tcl())
+        if self.is_soc_ip:
+            # qsys-script creates one .ip file per instance, Quartus needs them in the project. They
+            # don't exist yet and are relative to the build directory, so bypass platform.add_ip().
+            for instance in ["hps"] + (["emif_hps"] if self.emif is not None else []):
+                self.platform.ips.add(f"ip/{self.hps_name}/{self.hps_name}_{instance}.ip")
         self.specials += Instance(self.hps_name, **self.cpu_params)
