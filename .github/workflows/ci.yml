@@ -12,10 +12,12 @@ jobs:
     # wall-clock — end up ~7-8 per shard instead of ~30, roughly quartering
     # the test phase. No cross-job orchestration needed (no artifact,
     # shared state only via the Verilator / OSS CAD Suite caches).
+    # The QEMU co-simulation test has its own job: QEMU's build (~5 min) would
+    # delay one of the shards.
     strategy:
       fail-fast: false
       matrix:
-        group: [1, 2, 3, 4]
+        group: [1, 2, 3, 4, qemu]
     steps:
       # Checkout Repository
       - name: Checkout
@@ -90,6 +92,7 @@ jobs:
       # lm32-elf-gcc, so use the LiteX-Hub Conda package and expose only
       # the lm32-elf-* tools to the regular test environment.
       - name: Setup Conda for LM32 Toolchain
+        if: matrix.group != 'qemu'
         uses: conda-incubator/setup-miniconda@v4
         with:
           auto-update-conda: false
@@ -99,6 +102,7 @@ jobs:
           channel-priority: flexible
 
       - name: Install LM32 GCC Toolchain
+        if: matrix.group != 'qemu'
         shell: bash -el {0}
         run: |
           python3 litex_setup.py --dev --gcc=lm32
@@ -181,7 +185,7 @@ jobs:
       # integration test. The regular pytest shards skip this test unless
       # LITEX_QEMU_COSIM_TEST is set by the step below.
       - name: Build patched QEMU
-        if: matrix.group == 1
+        if: matrix.group == 'qemu'
         env:
           LD_LIBRARY_PATH: ""
           PKG_CONFIG_PATH: ""
@@ -213,7 +217,7 @@ jobs:
           fi
 
       - name: Check patched QEMU
-        if: matrix.group == 1
+        if: matrix.group == 'qemu'
         env:
           LD_LIBRARY_PATH: ""
           PKG_CONFIG_PATH: ""
@@ -232,7 +236,7 @@ jobs:
           fi
 
       - name: Run QEMU Co-Simulation Integration Test
-        if: matrix.group == 1
+        if: matrix.group == 'qemu'
         env:
           LITEX_QEMU_COSIM_TEST: "1"
           LD_LIBRARY_PATH: ""
@@ -250,6 +254,7 @@ jobs:
       # additions to TESTED_CPUS don't break balancing — they just aren't
       # optimally placed until added here.
       - name: Generate .test_durations
+        if: matrix.group != 'qemu'
         run: |
           python3 - <<'PY'
           import json, subprocess
@@ -319,6 +324,7 @@ jobs:
       # every test's runtime — use it to refine the BOOT_TIMES table above if
       # the shards are uneven.
       - name: Run Tests (shard ${{ matrix.group }}/4)
+        if: matrix.group != 'qemu'
         run: |
           python3 -m pytest -v -n auto --dist load --maxschedchunk=1 --durations=0 \
             --splits 4 --group ${{ matrix.group }} \
