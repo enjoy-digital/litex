@@ -174,9 +174,11 @@ class AgilexPLL(IntelClocking):
 
         # Pad remaining entries with the first divider value (matching original code behavior).
         if len(self.clkouts) < self.nclkouts_max:
-            def_dt_den = 2 * (self.c_div_range[1] - 1) * 2
+            def_c      = self.c_div_range[1] - 1
+            def_dt_den = 2 * def_c
+            def_freq   = best_config["vco_freq"] // def_c # Must match divide, else Quartus crashes.
             for i in range(len(self.clkouts), self.nclkouts_max):
-                best_config[f"clk{i}_freq"]              = {True: 0, False: best_config["vco_freq"]}[i == 1]
+                best_config[f"clk{i}_freq"]              = {True: def_freq, False: best_config["vco_freq"]}[i == 1]
                 best_config[f"clk{i}_divide"]            = {True: self.c_div_range[1] - 1, False: 1}[i == 1]
                 best_config[f"clk{i}_phase_ps"]          = 0
                 best_config[f"clk{i}_phase_shifts"]      = 0
