@@ -12,10 +12,12 @@ jobs:
     # wall-clock — end up ~7-8 per shard instead of ~30, roughly quartering
     # the test phase. No cross-job orchestration needed (no artifact,
     # shared state only via the Verilator / OSS CAD Suite caches).
+    # The QEMU co-simulation test has its own job: QEMU's build (~5 min) would
+    # delay one of the shards.
     strategy:
       fail-fast: false
       matrix:
-        group: [1, 2, 3, 4]
+        group: [1, 2, 3, 4, qemu]
     steps:
       # Checkout Repository
       - name: Checkout
@@ -90,6 +92,7 @@ jobs:
       # lm32-elf-gcc, so use the LiteX-Hub Conda package and expose only
       # the lm32-elf-* tools to the regular test environment.
       - name: Setup Conda for LM32 Toolchain
+        if: matrix.group != 'qemu'
         uses: conda-incubator/setup-miniconda@v4
         with:
           auto-update-conda: false
@@ -99,6 +102,7 @@ jobs:
           channel-priority: flexible
 
       - name: Install LM32 GCC Toolchain
+        if: matrix.group != 'qemu'
         shell: bash -el {0}
         run: |
           python3 litex_setup.py --dev --gcc=lm32
@@ -181,7 +185,7 @@ jobs:
       # integration test. The regular pytest shards skip this test unless
       # LITEX_QEMU_COSIM_TEST is set by the step below.
       - name: Build patched QEMU
-        if: matrix.group == 1
+        if: matrix.group == 'qemu'
         env:
           LD_LIBRARY_PATH: ""
           PKG_CONFIG_PATH: ""
@@ -213,7 +217,7 @@ jobs:
           fi
 
       - name: Check patched QEMU
-        if: matrix.group == 1
+        if: matrix.group == 'qemu'
         env:
           LD_LIBRARY_PATH: ""
           PKG_CONFIG_PATH: ""
@@ -232,7 +236,7 @@ jobs:
           fi
 
       - name: Run QEMU Co-Simulation Integration Test
-        if: matrix.group == 1
+        if: matrix.group == 'qemu'
         env:
           LITEX_QEMU_COSIM_TEST: "1"
           LD_LIBRARY_PATH: ""
@@ -250,6 +254,7 @@ jobs:
       # additions to TESTED_CPUS don't break balancing — they just aren't
       # optimally placed until added here.
       - name: Generate .test_durations
+        if: matrix.group != 'qemu'
         run: |
           python3 - <<'PY'
           import json, subprocess
@@ -263,16 +268,30 @@ jobs:
           # to rank. Refine from `--durations=0` log output if desired.
           BOOT_TIMES = {
               "blackparrot":  180,
-              "cdim":         180,
-              "cv32e40p":    120, "cv32e41p":    120,
-              "cva6":        480,
-              "femtorv":      60, "firev":        60, "serv":         45,
-              "gs232":        180,
-              "sentinel":    120, "minerva":     120, "lm32":        120,
-              "marocchino":  120, "mor1kx":       60, "microwatt":    300,
-              "vexriscv":    120, "neorv32":     150, "ibex":        150,
-              "picorv32":     60,
-              "naxriscv":    240, "vexiiriscv":  240, "vexriscv_smp":360,
+              "cdim":          60,
+              "coreblocks":   415,
+              "cv32e40p":     30, "cv32e41p":     35,
+              "cva6":         130,
+              "femtorv":      20, "firev":        20, "serv":         35,
+              "gs232":        300,
+              "sentinel":     20, "minerva":      40, "lm32":         35,
+              "marocchino":   50, "mor1kx":       35, "microwatt":    330,
+              "vexriscv":     15, "neorv32":      40, "ibex":         30,
+              "picorv32":     20,
+              "naxriscv":    220, "vexiiriscv":  175, "vexriscv_smp": 180,
+          }
+          # Slowest tests outside of test_integration (others default to 1s).
+          SLOW_TESTS = {
+              "::test_axi_up_converter_merge_mixed":                    170,
+              "::test_axi_up_converter_merge_incr":                     100,
+              "test_apmemory.py::TestAPMemory::test_four_devices":      160,
+              "test_apmemory.py::TestAPMemory::test_read_timing":        60,
+              "::test_regressions_verilog":                              85,
+              "::test_fuzz_verilog":                                     65,
+              "test_opi_psram.py::TestOPIPSRAM::test_init":              80,
+              "test_opi_psram.py::TestOPIPSRAM::test_bursts":            70,
+              "::test_no_underflow_when_video_clock_slower_than_sys":    45,
+              "::test_all_single_bits_and_small_double_bit_pairs":       45,
           }
           d = {}
           for t in tests:
@@ -280,16 +299,17 @@ jobs:
                   cpu = t.split("[", 1)[1].rstrip("]")
                   d[t] = float(BOOT_TIMES.get(cpu, 120))
               elif "::test_buses[" in t:
-                  d[t] = 100.0  # same default CPU, different bus cfg
+                  d[t] = 25.0   # same default CPU, different bus cfg
               elif "::test_csr_data_width_8" in t:
-                  d[t] = 120.0  # same default CPU, 8-bit CSR cfg
+                  d[t] = 20.0   # same default CPU, 8-bit CSR cfg
               elif any(name in t for name in (
                   "::test_linux_on_litex_rocket_ecpix5_generation",
                   "::test_linux_on_litex_rocket_nexys_video_generation",
               )):
-                  d[t] = 30.0   # software compile + no-gateware-compile generation smoke test
+                  d[t] = 10.0   # software compile + no-gateware-compile generation smoke test
               else:
-                  d[t] = 1.0    # in-process Migen sims are near-instant
+                  # In-process Migen sims are near-instant, except the listed ones.
+                  d[t] = float(next((v for k, v in SLOW_TESTS.items() if t.endswith(k)), 1.0))
           with open(".test_durations", "w") as f:
               json.dump(d, f, indent=2, sort_keys=True)
           print(f"generated .test_durations for {len(d)} tests")
@@ -298,11 +318,15 @@ jobs:
       # Test: pytest-xdist `-n auto` distributes across the runner's 4
       # cores inside each shard; pytest-split `--splits 4 --group N`
       # distributes across the four matrix shards using the .test_durations
-      # generated above. `--durations=0` logs every test's runtime — use
-      # it to refine the BOOT_TIMES table above if the shards are uneven.
+      # generated above. test/conftest.py runs the longest tests first and
+      # `--maxschedchunk=1` hands them out one by one, so that no test waits
+      # behind a long CPU boot while workers are idle. `--durations=0` logs
+      # every test's runtime — use it to refine the BOOT_TIMES table above if
+      # the shards are uneven.
       - name: Run Tests (shard ${{ matrix.group }}/4)
+        if: matrix.group != 'qemu'
         run: |
-          python3 -m pytest -v -n auto --durations=0 \
+          python3 -m pytest -v -n auto --dist load --maxschedchunk=1 --durations=0 \
             --splits 4 --group ${{ matrix.group }} \
             --splitting-algorithm least_duration
 
