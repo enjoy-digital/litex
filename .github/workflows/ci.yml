@@ -313,13 +313,14 @@ jobs:
       # Test: pytest-xdist `-n auto` distributes across the runner's 4
       # cores inside each shard; pytest-split `--splits 4 --group N`
       # distributes across the four matrix shards using the .test_durations
-      # generated above. `--dist worksteal` lets idle workers take tests queued
-      # behind a long CPU boot (the default distribution leaves them on the
-      # worker running it). `--durations=0` logs every test's runtime — use
-      # it to refine the BOOT_TIMES table above if the shards are uneven.
+      # generated above. test/conftest.py runs the longest tests first and
+      # `--maxschedchunk=1` hands them out one by one, so that no test waits
+      # behind a long CPU boot while workers are idle. `--durations=0` logs
+      # every test's runtime — use it to refine the BOOT_TIMES table above if
+      # the shards are uneven.
       - name: Run Tests (shard ${{ matrix.group }}/4)
         run: |
-          python3 -m pytest -v -n auto --dist worksteal --durations=0 \
+          python3 -m pytest -v -n auto --dist load --maxschedchunk=1 --durations=0 \
             --splits 4 --group ${{ matrix.group }} \
             --splitting-algorithm least_duration
 
