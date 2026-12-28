@@ -310,6 +310,32 @@ class TestCSRExport(unittest.TestCase):
             },
         ])
 
+    def test_svd_description_date_option(self):
+        csr = CSRStatus(name="scratch", size=32)
+        csr.finalize(32, "big")
+        soc = SimpleNamespace(
+            irq = SimpleNamespace(locs={}),
+            csr = SimpleNamespace(
+                data_width = 32,
+                ordering   = "big",
+                regions    = {
+                    "ctrl": SoCCSRRegion(origin=0xf0000000, busword=32, obj=[csr]),
+                },
+            ),
+            mem_regions = {},
+            constants   = {},
+        )
+
+        # when with_date=True (default)
+        svd_with_date = get_csr_svd(soc)
+        desc_with_date = ET.fromstring(svd_with_date).findtext("description")
+        self.assertRegex(desc_with_date, r"^Litex SoC \d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$")
+
+        # when with_date=False: omits timestamp cleanly.
+        svd_without_date = get_csr_svd(soc, with_date=False)
+        desc_without_date = ET.fromstring(svd_without_date).findtext("description")
+        self.assertEqual(desc_without_date, "Litex SoC")
+
 
 if __name__ == "__main__":
     unittest.main()

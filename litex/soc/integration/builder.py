@@ -129,6 +129,7 @@ class Builder:
         csr_json         = None,
         csr_csv          = None,
         csr_svd          = None,
+        csr_svd_with_date = True,
         memory_x         = None,
 
         # BIOS.
@@ -175,6 +176,7 @@ class Builder:
         self.csr_csv  = csr_csv  if csr_csv  else os.path.join(self.output_dir, "csr.csv")
         self.csr_json = csr_json if csr_json else os.path.join(self.output_dir, "csr.json")
         self.csr_svd  = csr_svd
+        self.csr_svd_with_date = csr_svd_with_date
         self.memory_x = memory_x
 
         # BIOS.
@@ -416,7 +418,7 @@ class Builder:
 
         # SVD Export.
         if self.csr_svd is not None:
-            csr_svd_contents = export.get_csr_svd(self.soc)
+            csr_svd_contents = export.get_csr_svd(self.soc, with_date=self.csr_svd_with_date)
             self._export_write(self.csr_svd, csr_svd_contents)
 
     def _check_meson(self):
@@ -783,6 +785,7 @@ def builder_args(parser):
     builder_group.add_argument("--soc-csv", "--csr-csv",  default=None,        help=f"Write SoC mapping to the specified CSV file (always generated, default: <output-dir>/csr.csv). {export_help}")
     builder_group.add_argument("--soc-json", "--csr-json", default=None,       help=f"Write SoC mapping to the specified JSON file (always generated, default: <output-dir>/csr.json). {export_help}")
     builder_group.add_argument("--soc-svd", "--csr-svd",  default=None,        help=f"Write SoC mapping to the specified SVD file. {export_help}")
+    builder_group.add_argument("--no-soc-svd-date", "--no-csr-svd-date", action="store_true", help="Disable date in SVD file.")
     builder_group.add_argument("--memory-x",              default=None,        help=f"Write SoC memory regions to the specified Memory-X file. {export_help}")
     builder_group.add_argument("--doc",                   action="store_true", help="Generate SoC documentation.")
     builder_group.add_argument("--hierarchical-verilog",  action="store_true", help="Enable hierarchical Verilog generation.")
@@ -817,6 +820,7 @@ def builder_argdict(args):
         "csr_csv"                  : args.soc_csv,
         "csr_json"                 : args.soc_json,
         "csr_svd"                  : args.soc_svd,
+        "csr_svd_with_date"        : not args.no_soc_svd_date,
         "memory_x"                 : args.memory_x,
         "generate_doc"             : args.doc,
         "bios_lto"                 : args.bios_lto,

@@ -160,10 +160,12 @@ class TestBuilderArguments(unittest.TestCase):
         self.assertFalse(disabled["build_log"])
 
     def test_export_and_bios_options_are_mapped(self):
+        default = _make_argdict()
         argdict = _make_argdict(
             "--soc-json", "soc.json",
             "--soc-csv", "soc.csv",
             "--soc-svd", "soc.svd",
+            "--no-soc-svd-date",
             "--memory-x", "memory.x",
             "--bios-lto",
             "--bios-format", "float",
@@ -174,10 +176,14 @@ class TestBuilderArguments(unittest.TestCase):
             "--no-integrated-rom-auto-size",
             "--hierarchical-verilog",
         )
+        csr_alias = _make_argdict("--no-csr-svd-date")
 
+        self.assertTrue(default["csr_svd_with_date"])
         self.assertEqual(argdict["csr_json"], "soc.json")
         self.assertEqual(argdict["csr_csv"],  "soc.csv")
         self.assertEqual(argdict["csr_svd"],  "soc.svd")
+        self.assertFalse(argdict["csr_svd_with_date"])
+        self.assertFalse(csr_alias["csr_svd_with_date"])
         self.assertEqual(argdict["memory_x"], "memory.x")
         self.assertTrue(argdict["bios_lto"])
         self.assertEqual(argdict["bios_format"],  "float")
@@ -427,6 +433,25 @@ class TestBuilderGeneratedFiles(unittest.TestCase):
 
             self.assertEqual(csr_json["constants"]["config_clock_frequency"], 100000000)
             self.assertIn("memory_region,csr,0xe0000000,65536", csr_csv)
+    def test_generate_csr_map_writes_svd_with_and_without_date(self):
+        import xml.etree.ElementTree as ET
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            svd_with_date    = os.path.join(tmp_dir, "with_date.svd")
+            svd_without_date = os.path.join(tmp_dir, "without_date.svd")
+
+            soc = _IncludeFakeSoC()
+            soc.irq = SimpleNamespace(locs={})
+            soc.csr = SimpleNamespace(data_width=32, ordering="big", regions={})
+
+            _make_builder(tmp_dir, soc=soc, csr_svd=svd_with_date)._generate_csr_map()
+            _make_builder(tmp_dir, soc=soc, csr_svd=svd_without_date, csr_svd_with_date=False)._generate_csr_map()
+
+            desc_with_date    = ET.parse(svd_with_date).getroot().findtext("description")
+            desc_without_date = ET.parse(svd_without_date).getroot().findtext("description")
+
+            self.assertRegex(desc_with_date, r"^Litex SoC \d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$")
+            self.assertEqual(desc_without_date, "Litex SoC")
 
     def test_variables_contents_escapes_makefile_paths_and_validates_console(self):
         with tempfile.TemporaryDirectory() as tmp_dir:
