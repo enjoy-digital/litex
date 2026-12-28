@@ -745,7 +745,7 @@ class SRAM(LiteXModule):
                 }),
                 adr_burst_wrap.eq(self.bus.bte[0] | self.bus.bte[1]),
                 adr_counter_base.eq(
-                    Cat(self.bus.adr & ~adr_wrap_mask[self.bus.bte],
+                    Cat(self.bus.adr[:adr_wrap_max] & ~adr_wrap_mask[self.bus.bte],
                        self.bus.adr[adr_wrap_max:]
                     )
                 )
@@ -779,7 +779,7 @@ class SRAM(LiteXModule):
             # Next Address = counter value without wrapped bits + wrapped counter bits with offset.
             self.comb += [
                 adr_offset_lsb.eq((adr_counter + adr_counter_offset) & adr_wrap_mask[self.bus.bte]),
-                adr_offset_msb.eq(adr_counter & ~adr_wrap_mask[self.bus.bte]),
+                adr_offset_msb.eq(Cat(adr_counter[:adr_wrap_max] & ~adr_wrap_mask[self.bus.bte], adr_counter[adr_wrap_max:])),
                 adr_next.eq(adr_offset_msb + adr_offset_lsb)
             ]
 
