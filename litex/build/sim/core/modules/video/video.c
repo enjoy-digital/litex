@@ -31,6 +31,7 @@ struct session_s {
   uint8_t *buf, *pbuf;
   fb_handle_t fb;
   char render_on_vsync;
+  clk_edge_state_t edge;
 };
 
 static int litex_sim_module_pads_get(struct pad_s *pads, char *name, void **signal)
@@ -151,10 +152,9 @@ static uint8_t *alloc_buf(unsigned short hres, unsigned short vres)
 }
 
 static int videosim_tick(void *sess, uint64_t time_ps) {
-  static clk_edge_state_t edge;
   struct session_s *s = (struct session_s*)sess;
 
-  if(!clk_pos_edge(&edge, *s->pix_clk)) {
+  if(!clk_pos_edge(&s->edge, *s->pix_clk)) {
     return RC_OK;
   }
 
