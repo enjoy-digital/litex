@@ -12,7 +12,8 @@ from litex.build.generic_programmer import GenericProgrammer
 class OpenFPGALoader(GenericProgrammer):
     needs_bitreverse = False
 
-    def __init__(self, board="", cable="", freq=0, fpga_part="", index_chain=None, ftdi_serial=None, device=None):
+    def __init__(self, board="", cable="", freq=0, fpga_part="", index_chain=None, ftdi_serial=None, device=None,
+        busdev_num=None):
         GenericProgrammer.__init__(self)
 
         # openFPGALoader base command.
@@ -44,6 +45,11 @@ class OpenFPGALoader(GenericProgrammer):
 
         if ftdi_serial is not None:
             self.cmd += ["--ftdi-serial", str(ftdi_serial)]
+
+        # Select the cable by USB bus/device number ("bus:dev", ex: "001:004"), when several
+        # identical cables are connected.
+        if busdev_num is not None:
+            self.cmd += ["--busdev-num", str(busdev_num)]
 
     def load_bitstream(self, bitstream_file):
         # Load base command.
