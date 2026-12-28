@@ -315,6 +315,27 @@ class TestWishbone(unittest.TestCase):
         dut = DUT()
         run_simulation(dut, generator(dut))
 
+    def test_sram_burst_upper_address(self):
+        values = [0x01234567, 0x89abcdef, 0xdeadbeef, 0xc0ffee00]
+
+        def generator(dut):
+            # Start above the address bits that can wrap.
+            addrs = list(range(0x10, 0x10 + len(values)))
+            yield from wishbone_write_burst(dut.wb, addrs, values)
+            for adr, value in zip(addrs, values):
+                self.assertEqual((yield from dut.wb.read(adr)), value)
+            yield
+            self.assertEqual((yield from wishbone_read_burst(dut.wb, addrs)), values)
+
+        class DUT(LiteXModule):
+            def __init__(self):
+                self.wb = wishbone.Interface(data_width=32, address_width=32, addressing="word", bursting=True)
+                wishbone_mem = wishbone.SRAM(128, bus=self.wb)
+                self.submodules += wishbone_mem
+
+        dut = DUT()
+        run_simulation(dut, generator(dut))
+
     def test_upconverter_burst_continuous(self):
         values = [0x11111111, 0x22222222, 0x33333333, 0x44444444]
 
