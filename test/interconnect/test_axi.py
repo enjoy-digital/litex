@@ -1169,6 +1169,82 @@ class TestAXI(unittest.TestCase):
         ])
         self.assertEqual(b_count[0], 2)
 
+    def test_axi_down_converter_write_order(self):
+        # Write data sent before or with their address must follow their own command instead of
+        # entering the StrideConverter or reusing the previous narrow lane.
+        writes = {
+            "low":  (0x100, 2, 0x0000000011223344, 0x0f, [(0x11223344, 0xf, 1)]),
+            "high": (0x104, 2, 0x5566778800000000, 0xf0, [(0x55667788, 0xf, 1)]),
+            "full": (0x208, 3, 0xddccbbaa99887766, 0xff, [
+                (0x99887766, 0xf, 0),
+                (0xddccbbaa, 0xf, 1),
+            ]),
+        }
+
+        def run(names, aw_delay):
+            aw_log, w_log, b_log = [], [], []
+
+            @passive
+            def monitor(dut):
+                wide, narrow = dut.axi_wide, dut.axi_narrow
+                while True:
+                    if (yield narrow.aw.valid) and (yield narrow.aw.ready):
+                        aw_log.append((yield narrow.aw.addr))
+                    if (yield narrow.w.valid) and (yield narrow.w.ready):
+                        w_log.append(((yield narrow.w.data), (yield narrow.w.strb), (yield narrow.w.last)))
+                    if (yield wide.b.valid) and (yield wide.b.ready):
+                        b_log.append((yield wide.b.resp))
+                    yield
+
+            @passive
+            def b_responder(dut):
+                narrow = dut.axi_narrow
+                yield narrow.aw.ready.eq(1)
+                yield narrow.w.ready.eq(1)
+                for n in range(1, len(names) + 1):
+                    while min(len(aw_log), sum(last for _, _, last in w_log)) < n:
+                        yield
+                    for _ in range(4):
+                        yield
+                    yield narrow.b.valid.eq(1)
+                    yield
+                    while (yield narrow.b.ready) == 0:
+                        yield
+                    yield narrow.b.valid.eq(0)
+                while True:
+                    yield
+
+            def aw_gen(dut):
+                yield dut.axi_wide.b.ready.eq(1)
+                for _ in range(aw_delay):
+                    yield
+                for name in names:
+                    addr, size, _, _, _ = writes[name]
+                    yield from axi_aw_send(dut.axi_wide, addr, size=size)
+
+            def w_gen(dut):
+                for name in names:
+                    _, _, data, strb, _ = writes[name]
+                    yield from axi_w_send(dut.axi_wide, data, last=True, strb=strb)
+                for _ in range(64):
+                    yield
+
+            dut = self._DownConvRawDUT()
+            run_simulation(dut, [aw_gen(dut), w_gen(dut), monitor(dut), b_responder(dut)])
+            return aw_log, w_log, b_log
+
+        for names, aw_delay in [
+            (("low",),         1), # Single narrow write with data one cycle before address.
+            (("low",  "high"), 0),
+            (("full", "high"), 0),
+            (("low",  "full"), 0),
+        ]:
+            with self.subTest(names=names, aw_delay=aw_delay):
+                aw_log, w_log, b_log = run(names, aw_delay)
+                self.assertEqual(aw_log, [writes[name][0] for name in names])
+                self.assertEqual(w_log,  [beat for name in names for beat in writes[name][4]])
+                self.assertEqual(b_log,  [RESP_OKAY]*len(names))
+
     def test_axi_down_converter_narrow_interleave_read(self):
         ar_log, r_log = [], []
 

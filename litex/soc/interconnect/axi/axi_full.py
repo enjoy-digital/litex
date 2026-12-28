@@ -774,7 +774,16 @@ class AXIDownConverter(LiteXModule):
         # (len <= 15 per spec) can only overflow for ratio > 16, which is not supported.
         max_fast_len = (256 >> log2_int(ratio)) - 1
 
-        aw_narrow_pending = Signal()
+        # Write data have no address: only accept them once their command is accepted
+        # (w_pending > 0) or on the fast path while being presented (w_pending == 0).
+        w_pending      = Signal((10, True))
+        w_fast_pending = Signal()
+        w_allowed      = Signal()
+        self.sync += w_pending.eq(w_pending +
+            (axi_from.aw.valid & axi_from.aw.ready) -
+            (axi_from.w.valid  & axi_from.w.ready & axi_from.w.last)
+        )
+        self.comb += w_allowed.eq((w_pending > 0) | ((w_pending == 0) & w_fast_pending))
 
         is_aw_narrow = (axi_from.aw.len == 0) & (axi_from.aw.size <= narrow_size_log2)
         is_aw_slow = ((axi_from.aw.burst == BURST_FIXED) & (axi_from.aw.len != 0)) | \
@@ -795,7 +804,6 @@ class AXIDownConverter(LiteXModule):
             If(narrow_aw_active,
                 axi_from.aw.ready.eq(0),
             ).Elif(is_aw_narrow,
-                aw_narrow_pending.eq(axi_from.aw.valid & aw_drained),
                 axi_to.aw.valid.eq(axi_from.aw.valid & aw_drained),
                 axi_to.aw.addr.eq(axi_from.aw.addr),
                 axi_to.aw.len.eq(0),
@@ -819,6 +827,7 @@ class AXIDownConverter(LiteXModule):
                 # always runs full-width beats: each wide beat maps to exactly ratio narrow beats
                 # (sub-width transfers are handled through the byte strobes; passing a sub-width
                 # size through with a ratio-multiplied len generated mismatched narrow addresses).
+                w_fast_pending.eq(axi_from.aw.valid & aw_available),
                 axi_to.aw.valid.eq(axi_from.aw.valid & aw_available),
                 axi_to.aw.addr.eq(axi_from.aw.addr),
                 axi_to.aw.addr[:wide_size_log2].eq(0),
@@ -928,27 +937,27 @@ class AXIDownConverter(LiteXModule):
             narrow_w_strb.eq(0),
             Case(cap_aw_lane, narrow_w_cases),
 
-            w_converter.sink.valid.eq(axi_from.w.valid & ~narrow_aw_active & ~aw_narrow_pending),
+            w_converter.sink.valid.eq(axi_from.w.valid & ~narrow_aw_active & w_allowed),
             w_converter.sink.data.eq(axi_from.w.data),
             w_converter.sink.strb.eq(axi_from.w.strb),
             w_converter.sink.last.eq(axi_from.w.last),
 
             If(narrow_aw_active,
-                axi_to.w.valid.eq(axi_from.w.valid),
+                axi_to.w.valid.eq(axi_from.w.valid & w_allowed),
                 axi_to.w.data.eq(narrow_w_data),
                 axi_to.w.strb.eq(narrow_w_strb),
                 axi_to.w.last.eq(axi_from.w.last),
                 axi_to.w.id.eq(axi_from.w.id),
                 axi_to.w.dest.eq(axi_from.w.dest),
                 axi_to.w.user.eq(axi_from.w.user),
-                axi_from.w.ready.eq(axi_to.w.ready),
+                axi_from.w.ready.eq(axi_to.w.ready & w_allowed),
                 w_converter.source.ready.eq(0),
             ).Else(
                 axi_to.w.valid.eq(w_converter.source.valid),
                 axi_to.w.data.eq(w_converter.source.data),
                 axi_to.w.strb.eq(w_converter.source.strb),
                 w_converter.source.ready.eq(axi_to.w.ready),
-                axi_from.w.ready.eq(Mux(aw_narrow_pending, 0, w_converter.sink.ready)),
+                axi_from.w.ready.eq(Mux(w_allowed, w_converter.sink.ready, 0)),
                 axi_to.w.id.eq(axi_from.w.id),
                 axi_to.w.dest.eq(axi_from.w.dest),
                 axi_to.w.user.eq(axi_from.w.user),
