@@ -134,6 +134,42 @@ class TestGowinToolchain(unittest.TestCase):
             self.assertAlmostEqual(24e6*m/d, freq)
         self.assertIn("set_false_path -from [get_clocks {usb_clk}] -to [get_clocks {usb_960_clk}]", sdc)
 
+    def test_gw5_phase_constraint_matches_pll_programming(self):
+        from litex.soc.cores.clock.gowin_gw5a import GW5APLL
+        # ODIV=16 for the init clock: the coarse phase step is 22.5 degrees, the fine one 2.8125.
+        test_cases = [
+            # (requested phase, PE_COARSE, PE_FINE, SDC phase)
+            (90, 4, 0, "90"),      # On the coarse grid (Tang Mega 138K Pro init clock).
+            (91, 4, 0, "90"),      # The SDC follows the programmed phase, not the requested one.
+            (93, 4, 1, "92.8125"), # The SDC includes the fine phase.
+        ]
+        for phase, pe_coarse, pe_fine, sdc_phase in test_cases:
+            with self.subTest(phase=phase):
+                platform = GowinPlatform("GW5AST-LV138FPG676AES",
+                    io=[("clk50", 0, Pins("A1"))], devicename="GW5AST-138B")
+                dut = LiteXModule()
+                dut.cd_fast = ClockDomain("fast")
+                dut.cd_cpu = ClockDomain("cpu")
+                dut.cd_init = ClockDomain("init")
+                clk50 = platform.request("clk50")
+                dut.pll = pll = GW5APLL(platform.devicename, platform.device, name="main_pll")
+                pll.register_clkin(clk50, 50e6)
+                pll.create_clkout(dut.cd_fast, 100e6, with_reset=False)
+                pll.create_clkout(dut.cd_cpu, 800e6, with_reset=False)
+                pll.create_clkout(dut.cd_init, 50e6, phase=phase)
+                platform.add_period_constraint(clk50, 20)
+                pll.add_generated_clock_constraints(platform)
+                with tempfile.TemporaryDirectory() as build_dir:
+                    platform.build(dut, build_dir=build_dir, build_name="top", run=False)
+                    with open(os.path.join(build_dir, "top.sdc")) as f:
+                        sdc = f.read().splitlines()
+                # Check the PLL programming the case relies on, then the SDC phase.
+                self.assertEqual(pll.params["p_ODIV2_SEL"], 16)
+                self.assertEqual(pll.params["p_CLKOUT2_PE_COARSE"], pe_coarse)
+                self.assertEqual(pll.params["p_CLKOUT2_PE_FINE"], pe_fine)
+                init_clock = next(line for line in sdc if line.endswith("[get_pins {main_pll/CLKOUT2}]"))
+                self.assertIn(f" -phase {sdc_phase} ", init_clock)
+
     def test_generated_clock_on_pin_requires_pll_name(self):
         from litex.soc.cores.clock.gowin_gw5a import GW5APLL
         platform = GowinPlatform("GW5A-LV25UG324C2/I1",
