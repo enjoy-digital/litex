@@ -208,16 +208,20 @@ class ZynqMP(CPU):
         return (io_type, idx_lst)
 
     def add_axi_gp_master(self, n=0, data_width=32):
-        assert n < 3 and self.axi_gp_masters[n] is None
+        assert 0 <= n < 3 and self.axi_gp_masters[n] is None
         assert data_width in [32, 64, 128]
         axi_gpn = axi.AXIInterface(data_width=data_width, address_width=32, id_width=16)
-        xpd     = {0 : "fpd", 1 : "fpd", 2 : "lpd"}[n]
+        aclk    = {
+            0 : "maxihpm0_fpd_aclk",
+            1 : "maxihpm1_fpd_aclk",
+            2 : "maxihpm0_lpd_aclk",
+        }[n]
         self.config[f'PSU__USE__M_AXI_GP{n}']      = 1
         self.config[f'PSU__MAXIGP{n}__DATA_WIDTH'] = data_width
-        self.axi_gp_masters.append(axi_gpn)
+        self.axi_gp_masters[n] = axi_gpn
         self.cpu_params.update({
             # AXI GPx clk.
-            f"i_maxihpm0_{xpd}_aclk" : ClockSignal("ps"),
+            f"i_{aclk}" : ClockSignal("ps"),
 
             # AXI GPx aw.
             f"o_maxigp{n}_awid"      : axi_gpn.aw.id,
