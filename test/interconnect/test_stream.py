@@ -1295,6 +1295,60 @@ class TestStream(unittest.TestCase):
     def test_clock_domain_crossing_async_common_reset_gating(self):
         self.clock_domain_crossing_async_common_reset_test(with_rst_gating=True)
 
+    def clock_domain_crossing_async_common_reset_stale_data_test(self, with_source_rst_gating):
+        # Transfer some data, then reset the producer side only: the consumer must not see old data.
+        class DUT(Module):
+            def __init__(self):
+                self.clock_domains.cd_write = ClockDomain("write")
+                self.clock_domains.cd_read  = ClockDomain("read")
+                self.submodules.cdc = ClockDomainCrossing([("data", 8)], cd_from="write", cd_to="read",
+                    depth=8, with_common_rst=True, with_source_rst_gating=with_source_rst_gating)
+
+        dut      = DUT()
+        received = []
+
+        def generator():
+            for data in [1, 2, 3]:
+                yield dut.cdc.sink.valid.eq(1)
+                yield dut.cdc.sink.data.eq(data)
+                yield
+                while (yield dut.cdc.sink.ready) == 0:
+                    yield
+            yield dut.cdc.sink.valid.eq(0)
+            for _ in range(20):
+                yield
+            yield dut.cd_write.rst.eq(1)
+            for _ in range(10):
+                yield
+                # The producer is not stalled.
+                self.assertEqual((yield dut.cdc.sink.ready), 1)
+            yield dut.cd_write.rst.eq(0)
+            for _ in range(10):
+                yield
+            yield dut.cdc.sink.valid.eq(1)
+            yield dut.cdc.sink.data.eq(4)
+            yield
+            yield dut.cdc.sink.valid.eq(0)
+
+        def checker():
+            yield dut.cdc.source.ready.eq(1)
+            for _ in range(100):
+                yield
+                if (yield dut.cdc.source.valid):
+                    received.append((yield dut.cdc.source.data))
+
+        clocks     = {"write": 10, "read": 7, f"from{dut.cdc.duid}": 10, f"to{dut.cdc.duid}": 7}
+        generators = {"write": [generator()], "read": [checker()]}
+        run_simulation(dut, generators, clocks)
+        return received
+
+    def test_clock_domain_crossing_async_common_reset_stale_data(self):
+        received = self.clock_domain_crossing_async_common_reset_stale_data_test(with_source_rst_gating=True)
+        self.assertEqual(received, [1, 2, 3, 4])
+        # Without the gating, old data shows when the Rst starts.
+        received = self.clock_domain_crossing_async_common_reset_stale_data_test(with_source_rst_gating=False)
+        self.assertGreater(len(received), 4)
+
     def async_fifo_test(self, buffered):
         class DUT(Module):
             def __init__(self):

@@ -284,7 +284,8 @@ class AsyncFIFO(_FIFOWrapper):
 class ClockDomainCrossing(LiteXModule, DUID):
     def __init__(self, layout, cd_from="sys", cd_to="sys", depth=None, buffered=False,
         with_common_rst = False,
-        with_rst_gating = False):
+        with_rst_gating = False,
+        with_source_rst_gating = False):
         DUID.__init__(self)
         self.sink   = Endpoint(layout)
         self.source = Endpoint(layout)
@@ -342,6 +343,15 @@ class ClockDomainCrossing(LiteXModule, DUID):
                     self.sink.ready.eq(  cdc.sink.ready    & ~ResetSignal(cd_from)),
                     self.source.valid.eq(cdc.source.valid  & ~ResetSignal(cd_to)),
                     cdc.source.ready.eq( self.source.ready & ~ResetSignal(cd_to)),
+                ]
+            elif with_source_rst_gating:
+                # When the Rst starts, the read pointer is cleared before the resynchronized write
+                # pointer: the FIFO looks non-empty for a few cycles and presents old data. Hide it from
+                # a consumer that is not in Rst itself. The producer is not stalled (its data is dropped).
+                self.comb += [
+                    self.sink.connect(cdc.sink),
+                    cdc.source.connect(self.source, omit={"valid"}),
+                    self.source.valid.eq(cdc.source.valid & ~ResetSignal(cd_to)),
                 ]
             else:
                 self.comb += self.sink.connect(cdc.sink)
