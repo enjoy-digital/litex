@@ -377,6 +377,86 @@ class TestAXI(unittest.TestCase):
         ])
         self.assertEqual(dut.errors, 0)
 
+    def test_axi2axilite_back_to_back_writes(self):
+        # The AXI master presents the data of its next writes without waiting for the responses and
+        # the AXI-Lite slave accepts data at any time (as a clock domain crossing does): each write
+        # must get its response, and all data and addresses must arrive once and in order.
+        class DUT(LiteXModule):
+            def __init__(self):
+                self.axi      = AXIInterface(data_width=32, address_width=32, id_width=4)
+                self.axi_lite = AXILiteInterface(data_width=32, address_width=32)
+                self.bridge   = AXI2AXILite(self.axi, self.axi_lite)
+
+        lengths = [1, 1, 4, 2, 1, 1]
+        bursts  = [[0x100*n + i for i in range(length)] for n, length in enumerate(lengths)]
+
+        @passive
+        def aw_generator(dut):
+            for n, beats in enumerate(bursts):
+                yield from axi_aw_send(dut.axi, 0x40*n, burst_len=len(beats) - 1, id=n)
+
+        @passive
+        def w_generator(dut):
+            for beats in bursts:
+                for i, beat in enumerate(beats):
+                    yield from axi_w_send(dut.axi, beat, last=(i == len(beats) - 1))
+
+        def b_checker(dut, ids):
+            yield dut.axi.b.ready.eq(1)
+            for _ in range(512):
+                if (yield dut.axi.b.valid):
+                    ids.append((yield dut.axi.b.id))
+                yield
+
+        @passive
+        def axi_lite_aw_handler(axi_lite, addrs, ready_period):
+            while True:
+                for _ in range(ready_period - 1):
+                    yield
+                yield axi_lite.aw.ready.eq(1)
+                yield
+                if (yield axi_lite.aw.valid):
+                    addrs.append((yield axi_lite.aw.addr))
+                yield axi_lite.aw.ready.eq(0)
+
+        @passive
+        def axi_lite_w_handler(axi_lite, datas):
+            yield axi_lite.w.ready.eq(1)
+            while True:
+                yield
+                if (yield axi_lite.w.valid):
+                    datas.append((yield axi_lite.w.data))
+
+        @passive
+        def axi_lite_b_handler(axi_lite, addrs, datas):
+            responses = 0
+            while True:
+                if responses < min(len(addrs), len(datas)):
+                    yield axi_lite.b.valid.eq(1)
+                    yield
+                    while not (yield axi_lite.b.ready):
+                        yield
+                    yield axi_lite.b.valid.eq(0)
+                    responses += 1
+                yield
+
+        for ready_period in [1, 2, 4, 8]:
+            with self.subTest(ready_period=ready_period):
+                dut = DUT()
+                ids, addrs, datas = [], [], []
+                run_simulation(dut, [
+                    aw_generator(dut),
+                    w_generator(dut),
+                    b_checker(dut, ids),
+                    axi_lite_aw_handler(dut.axi_lite, addrs, ready_period),
+                    axi_lite_w_handler(dut.axi_lite, datas),
+                    axi_lite_b_handler(dut.axi_lite, addrs, datas),
+                ])
+                self.assertEqual(ids,   list(range(len(bursts))))
+                self.assertEqual(datas, [beat for beats in bursts for beat in beats])
+                self.assertEqual(addrs, [
+                    0x40*n + 4*i for n, length in enumerate(lengths) for i in range(length)
+                ])
 
     def _test_axi2wishbone(self,
         naccesses=16, simultaneous_writes_reads=False,
