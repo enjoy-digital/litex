@@ -126,11 +126,11 @@ class AXI2AXILite(LiteXModule):
                     NextValue(_cmd_done, 1)
                 )
             ),
-            # w (write data)
-            axi_lite.w.valid.eq(axi.w.valid),
+            # w (write data): closed after w.last, the next W beats belong to the next burst.
+            axi_lite.w.valid.eq(axi.w.valid & ~_w_done),
             axi_lite.w.data.eq(axi.w.data),
             axi_lite.w.strb.eq(axi.w.strb),
-            axi.w.ready.eq(axi_lite.w.ready),
+            axi.w.ready.eq(axi_lite.w.ready & ~_w_done),
             *_b_collect,
             If(axi.w.valid & axi.w.last & axi.w.ready,
                 NextValue(_w_done, 1)
